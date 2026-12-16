@@ -1,0 +1,132 @@
+.auth-tabs { display: flex; gap: 28px; margin: 24px 0; border-bottom: 1px solid var(--surfaceAlt3Color); overflow-x: auto; }
+.auth-tab { appearance: none; border: 0; border-bottom: 3px solid transparent; padding: 12px 4px; background: transparent; color: var(--surfaceTxtHintColor); white-space: nowrap; font: inherit; cursor: pointer; }
+.auth-tab.active { color: var(--surfaceTxtColor); border-color: var(--accentColor); font-weight: 600; }
+.auth-tab:focus-visible { outline: 2px solid var(--accentColor); outline-offset: -2px; }
+.auth-table-wrap { overflow-x: auto; }
+.auth-method-table { width: 100%; }
+.auth-method-table td, .auth-method-table th { padding: 16px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--surfaceAlt2Color); }
+.auth-method-table tbody tr:nth-child(odd) { background: var(--surfaceAlt1Color); }
+.auth-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+.auth-method-table .auth-actions { margin: 0; }
+.auth-status { color: var(--surfaceTxtHintColor); }
+.auth-status.enabled { color: var(--successColor); }
+.auth-status.pending { color: var(--warningColor); }
+.auth-primary { background: var(--accentColor); color: var(--accentTxtColor); }
+.auth-primary:hover { background: var(--accentAlt1Color); }
+.auth-settings-section { padding: 28px; border: 1px solid var(--surfaceAlt3Color); border-radius: 8px; margin: 0 0 24px; background: var(--surfaceColor); }
+.auth-settings-section > h4 { margin-top: 0; margin-bottom: 24px; }
+.auth-settings-form { max-width: 1120px; }
+.auth-config-row { display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr); align-items: start; gap: 20px; margin: 18px 0; }
+.auth-config-row > label { padding: 10px 0; color: var(--surfaceTxtColor); }
+.auth-config-row input:not([type="checkbox"]), .auth-config-row select, .auth-config-row textarea { width: 100%; max-width: 100%; }
+.page-authentication .auth-config-row select { color: var(--surfaceTxtColor); background-color: var(--surfaceColor); }
+.page-authentication .auth-config-row select option { color: #20252b; background-color: #fff; }
+.page-authentication .auth-config-row select option:checked { color: #fff; background-color: #2878d0; }
+.page-authentication .auth-config-row select option:disabled { color: #626b75; }
+.page-authentication .auth-config-row select:focus-visible { outline: 2px solid var(--accentColor); outline-offset: 2px; }
+.auth-config-row textarea { resize: vertical; }
+.auth-config-value { min-width: 0; }
+.auth-config-value > small { display: block; margin-top: 6px; }
+.auth-config-value.field { padding-top: 8px; }
+.auth-inline-note { padding: 12px 16px; border-left: 3px solid var(--accentColor); background: var(--surfaceAlt1Color); color: var(--surfaceTxtColor); }
+.auth-email-preview { padding: 24px; margin-top: 20px; border: 1px dashed var(--surfaceAlt4Color); border-radius: 6px; background: var(--surfaceAlt1Color); }
+.auth-provider-drawer { width: 640px; }
+.auth-provider-drawer .auth-config-row { grid-template-columns: 1fr; gap: 4px; }
+.auth-provider-drawer .auth-config-row > label { padding-bottom: 0; }
+@media (max-width: 760px) {
+    .auth-settings-section { padding: 18px; }
+    .auth-config-row { grid-template-columns: 1fr; gap: 4px; }
+    .auth-config-row > label { padding-bottom: 0; }
+    .auth-tabs { gap: 18px; }
+}
+
+.auth-provider-cell { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; text-align:left; border:0; background:transparent; color:var(--surfaceTxtColor); padding:12px 0; cursor:pointer; font:inherit; }
+.auth-provider-cell:hover { color:var(--accentColor); }
+.auth-provider-cell:focus-visible { outline:2px solid var(--accentColor); outline-offset:4px; }
+.pebble-logo-preview { display:flex; align-items:center; width:240px; min-height:88px; margin:12px 0; padding:16px; border:1px solid var(--surfaceAlt3Color); border-radius:12px; background:var(--surfaceAlt1Color); }
+.pebble-logo-preview img { max-width:200px; max-height:88px; object-fit:contain; }
+.app-header .logo img { object-fit:contain; max-width:180px; }
+.main-logo { object-fit:contain; max-width:240px; }
+
+.auth-secret-field { position: relative; display: flex; align-items: center; min-width: 0; }
+.auth-secret-field input { padding-right: 48px; }
+.auth-secret-toggle { position: absolute; right: 4px; top: 50%; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; transform: translateY(-50%); border: 0; border-radius: 4px; background: transparent; color: var(--surfaceTxtHintColor); cursor: pointer; }
+.auth-secret-toggle:hover { background: var(--surfaceAlt1Color); color: var(--surfaceTxtColor); }
+.auth-secret-toggle:focus-visible { outline: 2px solid var(--accentColor); outline-offset: 1px; }
+.auth-secret-toggle i { font-size: 18px; }
+.auth-secret-saved { display: block; margin-top: 6px; }
+/* SMTP settings list */
+.smtp-server-list {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 16px;
+    border: 1px solid var(--surfaceAlt3Color);
+    border-radius: var(--borderRadius);
+}
+.smtp-server-cell { position: relative; }
+.smtp-server-cell + .smtp-server-cell { border-top: 1px solid var(--surfaceAlt3Color); }
+.smtp-cell-link {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    width: 100%;
+    min-height: 68px;
+    padding: 12px 14px 12px 16px;
+    color: var(--surfaceTxtColor);
+    border-radius: inherit;
+    cursor: pointer;
+}
+.smtp-cell-link:hover { background: var(--surfaceAlt1Color); }
+.smtp-cell-link:focus-visible, .smtp-cell-switch:focus-visible {
+    outline: 2px solid var(--accentColor);
+    outline-offset: -2px;
+}
+.smtp-cell-link > i { color: var(--surfaceTxtHintColor); font-size: 20px; }
+.smtp-cell-copy { display: grid; gap: 3px; min-width: 0; margin-right: 52px; }
+.smtp-cell-copy > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.smtp-cell-switch {
+    position: absolute;
+    inset: 50% 45px auto auto;
+    transform: translateY(-50%);
+    width: 40px;
+    height: 24px;
+    border: 1px solid var(--surfaceAlt5Color);
+    border-radius: 16px;
+    background: var(--surfaceAlt3Color);
+    cursor: pointer;
+}
+.smtp-cell-switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--surfaceTxtColor);
+    transition: transform var(--animationSpeed);
+}
+.smtp-cell-switch[aria-checked="true"] { background: var(--accentColor); border-color: var(--accentColor); }
+.smtp-cell-switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--accentTxtColor); }
+.smtp-cell-switch:disabled, .smtp-cell-link:disabled { opacity: 0.65; cursor: default; }
+.smtp-empty { padding: 16px; }
+.smtp-drawer .auth-secret-field input { padding-left: 12px; }
+.smtp-drawer-footer { justify-content: flex-end; }
+.smtp-drawer-footer > .danger { margin-right: auto; }
+.auth-user-drawer { width: min(860px, 100vw); }
+.auth-user-content { display: flex; flex-direction: column; gap: 18px; }
+.auth-user-section { padding: 18px; border: 1px solid var(--surfaceAlt3Color); border-radius: 10px; background: var(--surfaceColor); }
+.auth-user-section > h4 { margin: 0 0 14px; }
+.auth-device-card { padding: 16px; margin: 14px 0; border: 1px solid var(--surfaceAlt3Color); border-radius: 8px; background: var(--surfaceAlt1Color); }
+.auth-device-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.auth-device-heading p { margin: 6px 0 0; }
+.auth-device-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; margin: 16px 0; color: var(--surfaceTxtHintColor); overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+    .auth-user-drawer { width: 100%; }
+    .auth-device-heading { flex-direction: column; }
+    .auth-device-meta { grid-template-columns: 1fr; }
+}
+
+.auth-device-name-editor { display: flex; gap: 8px; align-items: center; margin: 6px 0 10px; }
+.auth-device-name-editor .input { min-width: 0; max-width: 320px; }

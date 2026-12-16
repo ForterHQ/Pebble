@@ -1,0 +1,5 @@
+#include "App.xcconfig"
+
+INFOPLIST_FILE = Configuration/Info.plist
+// Set the production URL here. HTTP and HTTPS are both supported. Use https:/$()/host to avoid a // comment.
+SYNC_SERVER_URL =

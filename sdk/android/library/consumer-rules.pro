@@ -1,0 +1,3 @@
+-keep class go.** { *; }
+-keep class com.pebble.internal.android.** { *; }
+-keepclassmembers class * implements com.pebble.internal.android.Wake { *; }

@@ -1,0 +1,205 @@
+.collection-upsert-modal {
+    width: 720px;
+    .modal-content {
+        scrollbar-gutter: stable both-edges;
+    }
+    .modal-title {
+        min-height: var(--smBtnHeight);
+        .collection-name {
+            max-width: 220px;
+        }
+    }
+}
+
+.new-collection-field-btn-wrapper {
+    margin: var(--smSpacing) 0;
+}
+
+.collection-sync-rules {
+    margin-block: var(--spacing);
+    border: 1px solid var(--surfaceAlt3Color);
+    border-radius: var(--lgBorderRadius);
+    background: var(--surfaceAlt1Color);
+
+    .sync-rules-header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 16px;
+    }
+
+    .sync-rules-icon {
+        display: grid;
+        place-items: center;
+        flex: 0 0 36px;
+        height: 36px;
+        border-radius: 9px;
+        background: var(--surfaceAccentColor);
+        font-size: 19px;
+    }
+
+    .sync-rules-heading {
+        flex: 1;
+    }
+
+    h6, p {
+        margin: 0;
+    }
+
+    .sync-rules-notice {
+        margin: 0 16px 16px;
+    }
+
+    .sync-rules-body, .sync-rules-config {
+        display: grid;
+        gap: 14px;
+    }
+
+    .sync-rules-body {
+        padding: 16px;
+        border-top: 1px solid var(--surfaceAlt3Color);
+    }
+
+    .sync-rules-editor {
+        min-height: 104px;
+        background: var(--surfaceColor);
+        border: 1px solid var(--surfaceAlt3Color);
+    }
+
+    .sync-rules-query p {
+        padding: 5px 12px;
+    }
+
+    .sync-rules-options {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(130px, 0.5fr);
+        align-items: center;
+        gap: 14px;
+        padding-top: 14px;
+        border-top: 1px solid var(--surfaceAlt3Color);
+    }
+
+    .sync-rules-switch {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+
+        small {
+            display: block;
+        }
+    }
+
+    @media (max-width: 540px) {
+        .sync-rules-options {
+            grid-template-columns: 1fr;
+        }
+    }
+}
+
+.field-types-dropdown {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0;
+    margin: -5px 0;
+    border: 2px solid var(--primaryColor);
+    .dropdown-item {
+        width: 25%;
+        padding: 10px;
+        margin: 2px 0;
+    }
+    @media (max-width: 600px) {
+        .dropdown-item {
+            width: 50%;
+        }
+    }
+}
+
+.indexes-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.fixed-collection-fields .sort-handle {
+    display: none;
+}
+
+.managed-collection-field {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 14px;
+    border: 1px solid var(--surfaceAlt3Color);
+    border-radius: var(--borderRadius);
+    background: var(--surfaceAlt1Color);
+}
+
+.code-editor.collection-index-input {
+    min-height: 101px;
+}
+
+.query-caveats-dropdown {
+    width: 300px;
+    padding: 10px;
+    ul {
+        margin: 0;
+        padding-left: 20px;
+    }
+}
+.query-state {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+}
+
+.collection-changes-list {
+    margin: 10px 0;
+    li {
+        margin: 10px 0;
+        align-content: center;
+        line-height: var(--smLineHeight);
+        i {
+            display: inline-block;
+        }
+        .label {
+            vertical-align: baseline;
+        }
+    }
+    .rule-content {
+        margin: 5px 0;
+        font-family: var(--monospaceFontFamily);
+        font-size: var(--smFontSize);
+        line-height: var(--smLineHeight);
+        white-space: pre-wrap;
+        text-align: left;
+        &.old-rule {
+            color: var(--surfaceTxtHintColor);
+        }
+        &.new-rule {
+            color: var(--successColor);
+        }
+    }
+}
+
+.oidc-userinfo-options {
+    border: 2px solid var(--inputFocusColor);
+    border-radius: var(--borderRadius);
+    padding: var(--smSpacing);
+}
+
+.view-query-sample-wrapper {
+    position: relative;
+    .loader {
+        position: absolute;
+        z-index: 1;
+        right: 10px;
+        top: 10px;
+    }
+}
+.view-query-sample code {
+    z-index: 0;
+    max-height: 300px;
+    background: none;
+    border: 1px solid var(--surfaceAlt2Color);
+}

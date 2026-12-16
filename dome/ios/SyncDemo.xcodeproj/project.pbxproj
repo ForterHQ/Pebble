@@ -1,0 +1,416 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A0000000000000000000000D /* SyncDemoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000007 /* SyncDemoApp.swift */; };
+		A0000000000000000000000E /* PebbleSDK in Frameworks */ = {isa = PBXBuildFile; productRef = A0000000000000000000000C /* PebbleSDK */; };
+		C00000000000000000000001 = {isa = PBXBuildFile; fileRef = B00000000000000000000001; };
+		C00000000000000000000002 = {isa = PBXBuildFile; fileRef = B00000000000000000000002; };
+		C00000000000000000000003 = {isa = PBXBuildFile; fileRef = B00000000000000000000003; };
+		C00000000000000000000004 = {isa = PBXBuildFile; fileRef = B00000000000000000000004; };
+		C00000000000000000000005 /* AppRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000005 /* AppRootView.swift */; };
+		C00000000000000000000006 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000006 /* HomeView.swift */; };
+		C00000000000000000000007 /* EmailVerificationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000007 /* EmailVerificationView.swift */; };
+		C00000000000000000000008 /* AuthenticationFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000008 /* AuthenticationFields.swift */; };
+		C0000000000000000000000F /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000F /* ProfileView.swift */; };
+		C00000000000000000000010 /* AccountSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000010 /* AccountSettingsView.swift */; };
+		C00000000000000000000011 /* ProfileEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000011 /* ProfileEditorView.swift */; };
+		C00000000000000000000021 /* Todo.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000021 /* Todo.swift */; };
+		C00000000000000000000022 /* TodoSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000022 /* TodoSchema.swift */; };
+		C00000000000000000000023 /* TodoRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000023 /* TodoRepository.swift */; };
+		C00000000000000000000024 /* TodoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000024 /* TodoStore.swift */; };
+		C00000000000000000000025 /* TaskCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000025 /* TaskCard.swift */; };
+		C00000000000000000000026 /* TaskEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000026 /* TaskEditorSheet.swift */; };
+		C00000000000000000000027 /* TagManagerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000027 /* TagManagerSheet.swift */; };
+		C00000000000000000000028 /* TagEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000028 /* TagEditorSheet.swift */; };
+		C00000000000000000000029 /* Palette.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000029 /* Palette.swift */; };
+		C0000000000000000000002A /* TagPill.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000002A /* TagPill.swift */; };
+		C0000000000000000000002B /* Tag.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000002B /* Tag.swift */; };
+		A00000000000000000000042 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000041 /* GRDB */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A00000000000000000000007 /* SyncDemoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncDemoApp.swift; sourceTree = "<group>"; };
+		A00000000000000000000008 /* SyncDemo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = SyncDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B00000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SessionModel.swift"; sourceTree = "<group>"; };
+		B00000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppleSignInPresenter.swift"; sourceTree = "<group>"; };
+		B00000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConfigurationView.swift"; sourceTree = "<group>"; };
+		B00000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AuthenticationView.swift"; sourceTree = "<group>"; };
+		B00000000000000000000005 /* AppRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppRootView.swift"; sourceTree = "<group>"; };
+		B00000000000000000000006 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeView.swift"; sourceTree = "<group>"; };
+		B00000000000000000000007 /* EmailVerificationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EmailVerificationView.swift"; sourceTree = "<group>"; };
+		B00000000000000000000008 /* AuthenticationFields.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AuthenticationFields.swift"; sourceTree = "<group>"; };
+		B00000000000000000000009 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "App.xcconfig"; sourceTree = "<group>"; };
+		B0000000000000000000000A /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Debug.xcconfig"; sourceTree = "<group>"; };
+		B0000000000000000000000B /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Release.xcconfig"; sourceTree = "<group>"; };
+		B0000000000000000000000C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
+		B0000000000000000000000D /* Info-Debug.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info-Debug.plist"; sourceTree = "<group>"; };
+		B0000000000000000000000E /* SyncDemo.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "SyncDemo.entitlements"; sourceTree = "<group>"; };
+		B0000000000000000000000F /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
+		B00000000000000000000010 /* AccountSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSettingsView.swift; sourceTree = "<group>"; };
+		B00000000000000000000011 /* ProfileEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileEditorView.swift; sourceTree = "<group>"; };
+		B00000000000000000000021 /* Todo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Todo.swift; sourceTree = "<group>"; };
+		B00000000000000000000022 /* TodoSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoSchema.swift; sourceTree = "<group>"; };
+		B00000000000000000000023 /* TodoRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoRepository.swift; sourceTree = "<group>"; };
+		B00000000000000000000024 /* TodoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoStore.swift; sourceTree = "<group>"; };
+		B00000000000000000000025 /* TaskCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskCard.swift; sourceTree = "<group>"; };
+		B00000000000000000000026 /* TaskEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskEditorSheet.swift; sourceTree = "<group>"; };
+		B00000000000000000000027 /* TagManagerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagManagerSheet.swift; sourceTree = "<group>"; };
+		B00000000000000000000028 /* TagEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagEditorSheet.swift; sourceTree = "<group>"; };
+		B00000000000000000000029 /* Palette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Palette.swift; sourceTree = "<group>"; };
+		B0000000000000000000002A /* TagPill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagPill.swift; sourceTree = "<group>"; };
+		B0000000000000000000002B /* Tag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tag.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A0000000000000000000000B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A0000000000000000000000E /* PebbleSDK in Frameworks */,
+				A00000000000000000000042 /* GRDB in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A00000000000000000000003 = {
+			isa = PBXGroup;
+			children = (
+				D00000000000000000000001 /* App */,
+				D00000000000000000000008 /* Business */,
+				D00000000000000000000002 /* Features */,
+				D00000000000000000000006 /* Configuration */,
+				A00000000000000000000004 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D00000000000000000000008 /* Business */ = {
+			isa = PBXGroup;
+			children = (
+				D00000000000000000000009 /* Models */,
+				D0000000000000000000000A /* Storage */,
+			);
+			path = Business;
+			sourceTree = "<group>";
+		};
+		D00000000000000000000001 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000007 /* SyncDemoApp.swift */,
+				B00000000000000000000005 /* AppRootView.swift */,
+				B00000000000000000000001 /* SessionModel.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		D00000000000000000000002 /* Features */ = {
+			isa = PBXGroup;
+			children = (
+				D00000000000000000000003 /* Authentication */,
+				D00000000000000000000004 /* Home */,
+				D0000000000000000000000C /* Tasks */,
+				D0000000000000000000000D /* Tags */,
+				D0000000000000000000000E /* Shared */,
+				D00000000000000000000007 /* Profile */,
+				D00000000000000000000005 /* Configuration */,
+			);
+			path = Features;
+			sourceTree = "<group>";
+		};
+		D00000000000000000000003 /* Authentication */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000004 /* AuthenticationView.swift */,
+				B00000000000000000000007 /* EmailVerificationView.swift */,
+				B00000000000000000000008 /* AuthenticationFields.swift */,
+				B00000000000000000000002 /* AppleSignInPresenter.swift */,
+			);
+			path = Authentication;
+			sourceTree = "<group>";
+		};
+		D00000000000000000000004 /* Home */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000006 /* HomeView.swift */,
+				B00000000000000000000024 /* TodoStore.swift */,
+				D0000000000000000000000B /* Components */,
+			);
+			path = Home;
+			sourceTree = "<group>";
+		};
+		D00000000000000000000005 /* Configuration */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000003 /* ConfigurationView.swift */,
+			);
+			path = Configuration;
+			sourceTree = "<group>";
+		};
+		D00000000000000000000006 /* Configuration */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000009 /* App.xcconfig */,
+				B0000000000000000000000A /* Debug.xcconfig */,
+				B0000000000000000000000B /* Release.xcconfig */,
+				B0000000000000000000000C /* Info.plist */,
+				B0000000000000000000000D /* Info-Debug.plist */,
+				B0000000000000000000000E /* SyncDemo.entitlements */,
+			);
+			path = Configuration;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000004 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000008 /* SyncDemo.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		D00000000000000000000007 /* Profile */ = {
+			isa = PBXGroup;
+			children = (
+				B0000000000000000000000F /* ProfileView.swift */,
+				B00000000000000000000010 /* AccountSettingsView.swift */,
+				B00000000000000000000011 /* ProfileEditorView.swift */,
+			);
+			path = Profile;
+			sourceTree = "<group>";
+		};
+		D00000000000000000000009 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				B0000000000000000000002B /* Tag.swift */,
+				B00000000000000000000021 /* Todo.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		D0000000000000000000000A /* Storage */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000022 /* TodoSchema.swift */,
+				B00000000000000000000023 /* TodoRepository.swift */,
+			);
+			path = Storage;
+			sourceTree = "<group>";
+		};
+		D0000000000000000000000B /* Components */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000025 /* TaskCard.swift */,
+			);
+			path = Components;
+			sourceTree = "<group>";
+		};
+		D0000000000000000000000C /* Tasks */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000026 /* TaskEditorSheet.swift */,
+			);
+			path = Tasks;
+			sourceTree = "<group>";
+		};
+		D0000000000000000000000D /* Tags */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000027 /* TagManagerSheet.swift */,
+				B00000000000000000000028 /* TagEditorSheet.swift */,
+			);
+			path = Tags;
+			sourceTree = "<group>";
+		};
+		D0000000000000000000000E /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000029 /* Palette.swift */,
+				B0000000000000000000002A /* TagPill.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A00000000000000000000005 /* SyncDemo */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000009 /* Build configuration list for PBXNativeTarget "SyncDemo" */;
+			buildPhases = (
+				A0000000000000000000000A /* Sources */,
+				A0000000000000000000000B /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SyncDemo;
+			packageProductDependencies = (
+				A0000000000000000000000C /* PebbleSDK */,
+				A00000000000000000000041 /* GRDB */,
+			);
+			productName = SyncDemo;
+			productReference = A00000000000000000000008 /* SyncDemo.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A00000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = A00000000000000000000002 /* Build configuration list for PBXProject "SyncDemo" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"zh-Hans",
+				en,
+				Base,
+			);
+			mainGroup = A00000000000000000000003;
+			packageReferences = (
+				A00000000000000000000006 /* XCLocalSwiftPackageReference "../../sdk/ios" */,
+				A00000000000000000000040 /* XCRemoteSwiftPackageReference "GRDB.swift" */,
+			);
+			productRefGroup = A00000000000000000000004 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A00000000000000000000005 /* SyncDemo */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A0000000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A0000000000000000000000D /* SyncDemoApp.swift in Sources */,
+				C00000000000000000000001 /* SessionModel.swift in Sources */,
+				C00000000000000000000002 /* AppleSignInPresenter.swift in Sources */,
+				C00000000000000000000003 /* ConfigurationView.swift in Sources */,
+				C00000000000000000000004 /* AuthenticationView.swift in Sources */,
+				C00000000000000000000005 /* AppRootView.swift in Sources */,
+				C00000000000000000000006 /* HomeView.swift in Sources */,
+				C00000000000000000000007 /* EmailVerificationView.swift in Sources */,
+				C00000000000000000000008 /* AuthenticationFields.swift in Sources */,
+				C0000000000000000000000F /* ProfileView.swift in Sources */,
+				C00000000000000000000010 /* AccountSettingsView.swift in Sources */,
+				C00000000000000000000011 /* ProfileEditorView.swift in Sources */,
+				C00000000000000000000021 /* Todo.swift in Sources */,
+				C00000000000000000000022 /* TodoSchema.swift in Sources */,
+				C00000000000000000000023 /* TodoRepository.swift in Sources */,
+				C00000000000000000000024 /* TodoStore.swift in Sources */,
+				C00000000000000000000025 /* TaskCard.swift in Sources */,
+				C00000000000000000000026 /* TaskEditorSheet.swift in Sources */,
+				C00000000000000000000027 /* TagManagerSheet.swift in Sources */,
+				C00000000000000000000028 /* TagEditorSheet.swift in Sources */,
+				C00000000000000000000029 /* Palette.swift in Sources */,
+				C0000000000000000000002A /* TagPill.swift in Sources */,
+				C0000000000000000000002B /* Tag.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A00000000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A00000000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		A00000000000000000000013 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = B0000000000000000000000A /* Debug.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		A00000000000000000000014 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = B0000000000000000000000B /* Release.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A00000000000000000000002 /* Build configuration list for PBXProject "SyncDemo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000000000000000000011 /* Debug */,
+				A00000000000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A00000000000000000000009 /* Build configuration list for PBXNativeTarget "SyncDemo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000000000000000000013 /* Debug */,
+				A00000000000000000000014 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A00000000000000000000006 /* XCLocalSwiftPackageReference "../../sdk/ios" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../../sdk/ios";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		A00000000000000000000040 /* XCRemoteSwiftPackageReference "GRDB.swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/groue/GRDB.swift.git";
+			requirement = {kind = exactVersion; version = 7.12.1; };
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A00000000000000000000041 /* GRDB */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A00000000000000000000040 /* XCRemoteSwiftPackageReference "GRDB.swift" */;
+			productName = GRDB;
+		};
+		A0000000000000000000000C /* PebbleSDK */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A00000000000000000000006 /* XCLocalSwiftPackageReference "../../sdk/ios" */;
+			productName = PebbleSDK;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = A00000000000000000000001 /* Project object */;
+}

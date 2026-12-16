@@ -1,0 +1,3 @@
+#include "App.xcconfig"
+
+INFOPLIST_FILE = Configuration/Info-Debug.plist

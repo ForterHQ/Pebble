@@ -1,0 +1,31 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "启动 Pebble 服务端（Development + Production）",
+            "type": "node-terminal",
+            "request": "launch",
+            "cwd": "${workspaceFolder}",
+            "env": {
+                "PEBBLE_DATA_DIR": "${workspaceFolder}/_db",
+                "PEBBLE_HTTP_ADDR": "0.0.0.0:8090",
+                "PEBBLE_PUBLIC_URL": "http://127.0.0.1:8090"
+            },
+            "command": "go run -tags no_default_driver ./server/cmd/pebble"
+        },
+        {
+            "name": "调试 Pebble 服务端（Development + Production）",
+            "type": "go",
+            "request": "launch",
+            "mode": "debug",
+            "program": "${workspaceFolder}/server/cmd/pebble",
+            "cwd": "${workspaceFolder}",
+            "buildFlags": "-tags=no_default_driver",
+            "env": {
+                "PEBBLE_DATA_DIR": "${workspaceFolder}/_db",
+                "PEBBLE_HTTP_ADDR": "0.0.0.0:8090",
+                "PEBBLE_PUBLIC_URL": "http://127.0.0.1:8090"
+            }
+        }
+    ]
+}

@@ -1,0 +1,17 @@
+/bin/
+/pb_data/
+
+/dev_data/
+/sdk/ios/.build/
+/sdk/android/.gradle/
+/sdk/android/.kotlin/
+/sdk/android/build/
+/sdk/android/library/build/
+/server/pebble/ui/node_modules/
+**/xcuserdata/
+.DS_Store
+
+/auth_dev_data/
+/auth_prod_data/
+/_db/
+/server/cmd/pebble/__debug_bin*

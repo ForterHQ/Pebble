@@ -1,0 +1,14 @@
+version: 1
+
+streams:
+  notes:
+    auto_subscribe: true
+    query: SELECT id, title, done FROM notes WHERE _created_by = auth.user_id()
+
+  todos:
+    query: >
+      SELECT id, title, note, status, completed_at, tag_ids, created_at
+      FROM todos WHERE _created_by = auth.user_id()
+
+  tags:
+    query: SELECT id, name, color FROM tags WHERE _created_by = auth.user_id()

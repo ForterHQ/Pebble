@@ -1,0 +1,302 @@
+[
+  {
+    "code": "zh-CN",
+    "name": "简体中文",
+    "code_subject": "{{PRODUCT_NAME}} · 验证码",
+    "code_body": "验证码：{{CODE}}，{{EXPIRES_MINUTES}} 分钟内有效。请勿泄露。",
+    "security_subject": "{{PRODUCT_NAME}} · 安全通知",
+    "security_body": "账号安全设置已变更。如非本人操作，请立即重置密码。",
+    "login_subject": "{{PRODUCT_NAME}} · 新设备登录通知",
+    "login_body": "账号在新设备上登录。如非本人操作，请立即重置密码。此邮件不是验证码。"
+  },
+  {
+    "code": "zh-TW",
+    "name": "繁體中文",
+    "code_subject": "{{PRODUCT_NAME}} · 驗證碼",
+    "code_body": "驗證碼：{{CODE}}，{{EXPIRES_MINUTES}} 分鐘內有效。請勿洩露。",
+    "security_subject": "{{PRODUCT_NAME}} · 安全通知",
+    "security_body": "帳號安全設定已變更。如非本人操作，請立即重設密碼。",
+    "login_subject": "{{PRODUCT_NAME}} · 新裝置登入通知",
+    "login_body": "帳號在新裝置上登入。如非本人操作，請立即重設密碼。此郵件不是驗證碼。"
+  },
+  {
+    "code": "en",
+    "name": "英语",
+    "code_subject": "{{PRODUCT_NAME}} · Verification code",
+    "code_body": "Your code is {{CODE}}. Valid for {{EXPIRES_MINUTES}} minutes. Do not share it.",
+    "security_subject": "{{PRODUCT_NAME}} · Security notice",
+    "security_body": "Your account security settings changed. If this was not you, reset your password.",
+    "login_subject": "{{PRODUCT_NAME}} · New device sign-in",
+    "login_body": "Your account was used on a new device. If this was not you, reset your password. This is not a verification code."
+  },
+  {
+    "code": "ja",
+    "name": "日语",
+    "code_subject": "{{PRODUCT_NAME}} · 確認コード",
+    "code_body": "確認コード：{{CODE}}。有効期限は{{EXPIRES_MINUTES}}分です。他人に教えないでください。",
+    "security_subject": "{{PRODUCT_NAME}} · セキュリティ通知",
+    "security_body": "アカウントのセキュリティ設定が変更されました。心当たりがない場合はパスワードを再設定してください。",
+    "login_subject": "{{PRODUCT_NAME}} · 新しい端末からのログイン",
+    "login_body": "新しい端末でログインがありました。心当たりがない場合はパスワードを再設定してください。確認コードのメールではありません。"
+  },
+  {
+    "code": "ko",
+    "name": "韩语",
+    "code_subject": "{{PRODUCT_NAME}} · 인증 코드",
+    "code_body": "인증 코드: {{CODE}}. {{EXPIRES_MINUTES}}분 동안 유효합니다. 다른 사람에게 알려주지 마세요.",
+    "security_subject": "{{PRODUCT_NAME}} · 보안 알림",
+    "security_body": "계정 보안 설정이 변경되었습니다. 본인이 아니라면 비밀번호를 재설정하세요.",
+    "login_subject": "{{PRODUCT_NAME}} · 새 기기 로그인",
+    "login_body": "새 기기에서 계정에 로그인했습니다. 본인이 아니라면 비밀번호를 재설정하세요. 인증 코드 메일이 아닙니다."
+  },
+  {
+    "code": "fr",
+    "name": "法语",
+    "code_subject": "{{PRODUCT_NAME}} · Code de vérification",
+    "code_body": "Votre code est {{CODE}}. Valable {{EXPIRES_MINUTES}} minutes. Ne le partagez pas.",
+    "security_subject": "{{PRODUCT_NAME}} · Avis de sécurité",
+    "security_body": "Les paramètres de sécurité de votre compte ont changé. Si ce n’était pas vous, réinitialisez votre mot de passe.",
+    "login_subject": "{{PRODUCT_NAME}} · Connexion sur un nouvel appareil",
+    "login_body": "Votre compte a été utilisé sur un nouvel appareil. Si ce n’était pas vous, réinitialisez votre mot de passe. Ce message ne contient pas de code."
+  },
+  {
+    "code": "de",
+    "name": "德语",
+    "code_subject": "{{PRODUCT_NAME}} · Bestätigungscode",
+    "code_body": "Ihr Code lautet {{CODE}}. Gültig für {{EXPIRES_MINUTES}} Minuten. Geben Sie ihn nicht weiter.",
+    "security_subject": "{{PRODUCT_NAME}} · Sicherheitshinweis",
+    "security_body": "Die Sicherheitseinstellungen Ihres Kontos wurden geändert. Falls Sie das nicht waren, setzen Sie Ihr Passwort zurück.",
+    "login_subject": "{{PRODUCT_NAME}} · Anmeldung auf neuem Gerät",
+    "login_body": "Ihr Konto wurde auf einem neuen Gerät verwendet. Falls Sie das nicht waren, setzen Sie Ihr Passwort zurück. Dies ist kein Bestätigungscode."
+  },
+  {
+    "code": "es",
+    "name": "西班牙语",
+    "code_subject": "{{PRODUCT_NAME}} · Código de verificación",
+    "code_body": "Tu código es {{CODE}}. Válido durante {{EXPIRES_MINUTES}} minutos. No lo compartas.",
+    "security_subject": "{{PRODUCT_NAME}} · Aviso de seguridad",
+    "security_body": "La configuración de seguridad de tu cuenta ha cambiado. Si no fuiste tú, restablece tu contraseña.",
+    "login_subject": "{{PRODUCT_NAME}} · Inicio de sesión en un dispositivo nuevo",
+    "login_body": "Tu cuenta se usó en un dispositivo nuevo. Si no fuiste tú, restablece tu contraseña. Este mensaje no contiene un código."
+  },
+  {
+    "code": "pt-BR",
+    "name": "葡萄牙语（巴西）",
+    "code_subject": "{{PRODUCT_NAME}} · Código de verificação",
+    "code_body": "Seu código é {{CODE}}. Válido por {{EXPIRES_MINUTES}} minutos. Não o compartilhe.",
+    "security_subject": "{{PRODUCT_NAME}} · Aviso de segurança",
+    "security_body": "As configurações de segurança da sua conta foram alteradas. Se não foi você, redefina sua senha.",
+    "login_subject": "{{PRODUCT_NAME}} · Login em um novo dispositivo",
+    "login_body": "Sua conta foi usada em um novo dispositivo. Se não foi você, redefina sua senha. Esta mensagem não contém um código."
+  },
+  {
+    "code": "pt",
+    "name": "葡萄牙语（葡萄牙）",
+    "code_subject": "{{PRODUCT_NAME}} · Código de verificação",
+    "code_body": "O seu código é {{CODE}}. Válido durante {{EXPIRES_MINUTES}} minutos. Não o partilhe.",
+    "security_subject": "{{PRODUCT_NAME}} · Aviso de segurança",
+    "security_body": "As definições de segurança da sua conta foram alteradas. Se não foi o responsável, reponha a sua palavra-passe.",
+    "login_subject": "{{PRODUCT_NAME}} · Início de sessão num novo dispositivo",
+    "login_body": "A sua conta foi utilizada num novo dispositivo. Se não foi o responsável, reponha a sua palavra-passe. Esta mensagem não contém um código."
+  },
+  {
+    "code": "ru",
+    "name": "俄语",
+    "code_subject": "{{PRODUCT_NAME}} · Код подтверждения",
+    "code_body": "Ваш код: {{CODE}}. Действует {{EXPIRES_MINUTES}} мин. Никому его не сообщайте.",
+    "security_subject": "{{PRODUCT_NAME}} · Уведомление безопасности",
+    "security_body": "Настройки безопасности аккаунта изменены. Если это были не вы, сбросьте пароль.",
+    "login_subject": "{{PRODUCT_NAME}} · Вход с нового устройства",
+    "login_body": "Выполнен вход с нового устройства. Если это были не вы, сбросьте пароль. Это письмо не содержит кода."
+  },
+  {
+    "code": "it",
+    "name": "意大利语",
+    "code_subject": "{{PRODUCT_NAME}} · Codice di verifica",
+    "code_body": "Il tuo codice è {{CODE}}. Valido per {{EXPIRES_MINUTES}} minuti. Non condividerlo.",
+    "security_subject": "{{PRODUCT_NAME}} · Avviso di sicurezza",
+    "security_body": "Le impostazioni di sicurezza del tuo account sono cambiate. Se non sei stato tu, reimposta la password.",
+    "login_subject": "{{PRODUCT_NAME}} · Accesso da un nuovo dispositivo",
+    "login_body": "Il tuo account è stato usato su un nuovo dispositivo. Se non sei stato tu, reimposta la password. Questo messaggio non contiene un codice."
+  },
+  {
+    "code": "nl",
+    "name": "荷兰语",
+    "code_subject": "{{PRODUCT_NAME}} · Verificatiecode",
+    "code_body": "Je code is {{CODE}}. Geldig voor {{EXPIRES_MINUTES}} minuten. Deel deze niet.",
+    "security_subject": "{{PRODUCT_NAME}} · Beveiligingsmelding",
+    "security_body": "De beveiligingsinstellingen van je account zijn gewijzigd. Was jij dit niet, stel dan je wachtwoord opnieuw in.",
+    "login_subject": "{{PRODUCT_NAME}} · Aanmelding op nieuw apparaat",
+    "login_body": "Je account is op een nieuw apparaat gebruikt. Was jij dit niet, stel dan je wachtwoord opnieuw in. Dit bericht bevat geen code."
+  },
+  {
+    "code": "pl",
+    "name": "波兰语",
+    "code_subject": "{{PRODUCT_NAME}} · Kod weryfikacyjny",
+    "code_body": "Twój kod: {{CODE}}. Ważny przez {{EXPIRES_MINUTES}} minut. Nie udostępniaj go.",
+    "security_subject": "{{PRODUCT_NAME}} · Powiadomienie o bezpieczeństwie",
+    "security_body": "Zmieniono ustawienia bezpieczeństwa konta. Jeśli to nie Ty, zresetuj hasło.",
+    "login_subject": "{{PRODUCT_NAME}} · Logowanie na nowym urządzeniu",
+    "login_body": "Twoje konto zostało użyte na nowym urządzeniu. Jeśli to nie Ty, zresetuj hasło. Ta wiadomość nie zawiera kodu."
+  },
+  {
+    "code": "tr",
+    "name": "土耳其语",
+    "code_subject": "{{PRODUCT_NAME}} · Doğrulama kodu",
+    "code_body": "Kodunuz: {{CODE}}. {{EXPIRES_MINUTES}} dakika geçerlidir. Kimseyle paylaşmayın.",
+    "security_subject": "{{PRODUCT_NAME}} · Güvenlik bildirimi",
+    "security_body": "Hesabınızın güvenlik ayarları değiştirildi. Bu işlemi siz yapmadıysanız şifrenizi sıfırlayın.",
+    "login_subject": "{{PRODUCT_NAME}} · Yeni cihazda oturum açma",
+    "login_body": "Hesabınız yeni bir cihazda kullanıldı. Bu siz değilseniz şifrenizi sıfırlayın. Bu ileti doğrulama kodu içermez."
+  },
+  {
+    "code": "ar",
+    "name": "阿拉伯语",
+    "code_subject": "{{PRODUCT_NAME}} · رمز التحقق",
+    "code_body": "رمزك هو {{CODE}}. صالح لمدة {{EXPIRES_MINUTES}} دقيقة. لا تشاركه مع أحد.",
+    "security_subject": "{{PRODUCT_NAME}} · إشعار أمان",
+    "security_body": "تم تغيير إعدادات أمان حسابك. إذا لم تكن أنت، فأعد تعيين كلمة المرور.",
+    "login_subject": "{{PRODUCT_NAME}} · تسجيل دخول من جهاز جديد",
+    "login_body": "تم استخدام حسابك على جهاز جديد. إذا لم تكن أنت، فأعد تعيين كلمة المرور. هذه الرسالة لا تحتوي على رمز تحقق."
+  },
+  {
+    "code": "hi",
+    "name": "印地语",
+    "code_subject": "{{PRODUCT_NAME}} · सत्यापन कोड",
+    "code_body": "आपका कोड {{CODE}} है। {{EXPIRES_MINUTES}} मिनट तक मान्य है। इसे साझा न करें।",
+    "security_subject": "{{PRODUCT_NAME}} · सुरक्षा सूचना",
+    "security_body": "आपके खाते की सुरक्षा सेटिंग बदली गई है। अगर यह आपने नहीं किया, तो पासवर्ड रीसेट करें।",
+    "login_subject": "{{PRODUCT_NAME}} · नए डिवाइस पर साइन इन",
+    "login_body": "आपका खाता नए डिवाइस पर इस्तेमाल हुआ। अगर यह आप नहीं थे, तो पासवर्ड रीसेट करें। यह सत्यापन कोड वाला ईमेल नहीं है।"
+  },
+  {
+    "code": "id",
+    "name": "印尼语",
+    "code_subject": "{{PRODUCT_NAME}} · Kode verifikasi",
+    "code_body": "Kode Anda: {{CODE}}. Berlaku {{EXPIRES_MINUTES}} menit. Jangan bagikan kode ini.",
+    "security_subject": "{{PRODUCT_NAME}} · Pemberitahuan keamanan",
+    "security_body": "Pengaturan keamanan akun Anda berubah. Jika bukan Anda, atur ulang kata sandi.",
+    "login_subject": "{{PRODUCT_NAME}} · Login di perangkat baru",
+    "login_body": "Akun Anda digunakan di perangkat baru. Jika bukan Anda, atur ulang kata sandi. Pesan ini bukan kode verifikasi."
+  },
+  {
+    "code": "th",
+    "name": "泰语",
+    "code_subject": "{{PRODUCT_NAME}} · รหัสยืนยัน",
+    "code_body": "รหัสของคุณคือ {{CODE}} ใช้ได้ {{EXPIRES_MINUTES}} นาที อย่าเปิดเผยรหัสนี้",
+    "security_subject": "{{PRODUCT_NAME}} · การแจ้งเตือนความปลอดภัย",
+    "security_body": "การตั้งค่าความปลอดภัยบัญชีของคุณถูกเปลี่ยน หากคุณไม่ได้ดำเนินการ โปรดรีเซ็ตรหัสผ่าน",
+    "login_subject": "{{PRODUCT_NAME}} · เข้าสู่ระบบจากอุปกรณ์ใหม่",
+    "login_body": "บัญชีของคุณถูกใช้บนอุปกรณ์ใหม่ หากไม่ใช่คุณ โปรดรีเซ็ตรหัสผ่าน อีเมลนี้ไม่ใช่รหัสยืนยัน"
+  },
+  {
+    "code": "vi",
+    "name": "越南语",
+    "code_subject": "{{PRODUCT_NAME}} · Mã xác minh",
+    "code_body": "Mã của bạn là {{CODE}}. Có hiệu lực trong {{EXPIRES_MINUTES}} phút. Không chia sẻ mã.",
+    "security_subject": "{{PRODUCT_NAME}} · Thông báo bảo mật",
+    "security_body": "Cài đặt bảo mật tài khoản đã thay đổi. Nếu không phải bạn, hãy đặt lại mật khẩu.",
+    "login_subject": "{{PRODUCT_NAME}} · Đăng nhập trên thiết bị mới",
+    "login_body": "Tài khoản của bạn được dùng trên thiết bị mới. Nếu không phải bạn, hãy đặt lại mật khẩu. Đây không phải email mã xác minh."
+  },
+  {
+    "code": "ms",
+    "name": "马来语",
+    "code_subject": "{{PRODUCT_NAME}} · Kod pengesahan",
+    "code_body": "Kod anda ialah {{CODE}}. Sah selama {{EXPIRES_MINUTES}} minit. Jangan kongsikannya.",
+    "security_subject": "{{PRODUCT_NAME}} · Notis keselamatan",
+    "security_body": "Tetapan keselamatan akaun anda telah berubah. Jika bukan anda, tetapkan semula kata laluan.",
+    "login_subject": "{{PRODUCT_NAME}} · Log masuk pada peranti baharu",
+    "login_body": "Akaun anda digunakan pada peranti baharu. Jika bukan anda, tetapkan semula kata laluan. Mesej ini bukan kod pengesahan."
+  },
+  {
+    "code": "uk",
+    "name": "乌克兰语",
+    "code_subject": "{{PRODUCT_NAME}} · Код підтвердження",
+    "code_body": "Ваш код: {{CODE}}. Дійсний {{EXPIRES_MINUTES}} хв. Нікому його не повідомляйте.",
+    "security_subject": "{{PRODUCT_NAME}} · Сповіщення безпеки",
+    "security_body": "Налаштування безпеки облікового запису змінено. Якщо це були не ви, скиньте пароль.",
+    "login_subject": "{{PRODUCT_NAME}} · Вхід із нового пристрою",
+    "login_body": "Обліковий запис використано на новому пристрої. Якщо це були не ви, скиньте пароль. Цей лист не містить коду."
+  },
+  {
+    "code": "cs",
+    "name": "捷克语",
+    "code_subject": "{{PRODUCT_NAME}} · Ověřovací kód",
+    "code_body": "Váš kód je {{CODE}}. Platí {{EXPIRES_MINUTES}} minut. Nikomu jej nesdělujte.",
+    "security_subject": "{{PRODUCT_NAME}} · Bezpečnostní oznámení",
+    "security_body": "Nastavení zabezpečení účtu bylo změněno. Pokud jste to nebyli vy, obnovte heslo.",
+    "login_subject": "{{PRODUCT_NAME}} · Přihlášení na novém zařízení",
+    "login_body": "Váš účet byl použit na novém zařízení. Pokud jste to nebyli vy, obnovte heslo. Tato zpráva neobsahuje kód."
+  },
+  {
+    "code": "da",
+    "name": "丹麦语",
+    "code_subject": "{{PRODUCT_NAME}} · Bekræftelseskode",
+    "code_body": "Din kode er {{CODE}}. Gyldig i {{EXPIRES_MINUTES}} minutter. Del den ikke.",
+    "security_subject": "{{PRODUCT_NAME}} · Sikkerhedsmeddelelse",
+    "security_body": "Din kontos sikkerhedsindstillinger er ændret. Hvis det ikke var dig, skal du nulstille din adgangskode.",
+    "login_subject": "{{PRODUCT_NAME}} · Login på en ny enhed",
+    "login_body": "Din konto blev brugt på en ny enhed. Hvis det ikke var dig, skal du nulstille din adgangskode. Denne besked indeholder ikke en kode."
+  },
+  {
+    "code": "fi",
+    "name": "芬兰语",
+    "code_subject": "{{PRODUCT_NAME}} · Vahvistuskoodi",
+    "code_body": "Koodisi on {{CODE}}. Voimassa {{EXPIRES_MINUTES}} minuuttia. Älä jaa sitä.",
+    "security_subject": "{{PRODUCT_NAME}} · Tietoturvailmoitus",
+    "security_body": "Tilisi suojausasetuksia on muutettu. Jos et tehnyt tätä, palauta salasanasi.",
+    "login_subject": "{{PRODUCT_NAME}} · Kirjautuminen uudella laitteella",
+    "login_body": "Tiliäsi käytettiin uudella laitteella. Jos se et ollut sinä, palauta salasanasi. Tämä viesti ei sisällä koodia."
+  },
+  {
+    "code": "sv",
+    "name": "瑞典语",
+    "code_subject": "{{PRODUCT_NAME}} · Verifieringskod",
+    "code_body": "Din kod är {{CODE}}. Giltig i {{EXPIRES_MINUTES}} minuter. Dela den inte.",
+    "security_subject": "{{PRODUCT_NAME}} · Säkerhetsmeddelande",
+    "security_body": "Ditt kontos säkerhetsinställningar har ändrats. Om det inte var du, återställ ditt lösenord.",
+    "login_subject": "{{PRODUCT_NAME}} · Inloggning på ny enhet",
+    "login_body": "Ditt konto användes på en ny enhet. Om det inte var du, återställ ditt lösenord. Detta meddelande innehåller ingen kod."
+  },
+  {
+    "code": "nb",
+    "name": "挪威语",
+    "code_subject": "{{PRODUCT_NAME}} · Bekreftelseskode",
+    "code_body": "Koden din er {{CODE}}. Gyldig i {{EXPIRES_MINUTES}} minutter. Ikke del den.",
+    "security_subject": "{{PRODUCT_NAME}} · Sikkerhetsvarsel",
+    "security_body": "Sikkerhetsinnstillingene for kontoen din er endret. Hvis det ikke var deg, tilbakestill passordet.",
+    "login_subject": "{{PRODUCT_NAME}} · Innlogging på ny enhet",
+    "login_body": "Kontoen din ble brukt på en ny enhet. Hvis det ikke var deg, tilbakestill passordet. Denne meldingen inneholder ingen kode."
+  },
+  {
+    "code": "el",
+    "name": "希腊语",
+    "code_subject": "{{PRODUCT_NAME}} · Κωδικός επαλήθευσης",
+    "code_body": "Ο κωδικός σας είναι {{CODE}}. Ισχύει για {{EXPIRES_MINUTES}} λεπτά. Μην τον κοινοποιείτε.",
+    "security_subject": "{{PRODUCT_NAME}} · Ειδοποίηση ασφαλείας",
+    "security_body": "Οι ρυθμίσεις ασφαλείας του λογαριασμού σας άλλαξαν. Αν δεν ήσασταν εσείς, επαναφέρετε τον κωδικό πρόσβασης.",
+    "login_subject": "{{PRODUCT_NAME}} · Σύνδεση από νέα συσκευή",
+    "login_body": "Ο λογαριασμός σας χρησιμοποιήθηκε σε νέα συσκευή. Αν δεν ήσασταν εσείς, επαναφέρετε τον κωδικό πρόσβασης. Αυτό το μήνυμα δεν περιέχει κωδικό επαλήθευσης."
+  },
+  {
+    "code": "he",
+    "name": "希伯来语",
+    "code_subject": "{{PRODUCT_NAME}} · קוד אימות",
+    "code_body": "הקוד שלך הוא {{CODE}}. תקף למשך {{EXPIRES_MINUTES}} דקות. אין לשתף אותו.",
+    "security_subject": "{{PRODUCT_NAME}} · הודעת אבטחה",
+    "security_body": "הגדרות האבטחה של החשבון השתנו. אם לא ביצעת זאת, יש לאפס את הסיסמה.",
+    "login_subject": "{{PRODUCT_NAME}} · כניסה ממכשיר חדש",
+    "login_body": "נעשה שימוש בחשבון שלך במכשיר חדש. אם זה לא היית אתה, יש לאפס את הסיסמה. זו אינה הודעת קוד אימות."
+  },
+  {
+    "code": "ro",
+    "name": "罗马尼亚语",
+    "code_subject": "{{PRODUCT_NAME}} · Cod de verificare",
+    "code_body": "Codul tău este {{CODE}}. Valabil {{EXPIRES_MINUTES}} minute. Nu îl distribui.",
+    "security_subject": "{{PRODUCT_NAME}} · Notificare de securitate",
+    "security_body": "Setările de securitate ale contului s-au schimbat. Dacă nu ai fost tu, resetează parola.",
+    "login_subject": "{{PRODUCT_NAME}} · Autentificare pe un dispozitiv nou",
+    "login_body": "Contul tău a fost folosit pe un dispozitiv nou. Dacă nu ai fost tu, resetează parola. Acest mesaj nu conține un cod."
+  }
+]

@@ -1,0 +1,135 @@
+.cm-guide {
+    width: min(100%, 1190px);
+    padding: clamp(8px, 2vw, 28px) clamp(0px, 2vw, 24px) 48px;
+    margin: 0 auto;
+    color: var(--surfaceTxtColor);
+}
+
+.cm-guide-back {
+    margin-bottom: 24px;
+}
+
+.cm-guide-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(155px, 200px);
+    align-items: start;
+    gap: clamp(24px, 5vw, 68px);
+}
+
+.cm-guide-article {
+    min-width: 0;
+    line-height: 1.8;
+    overflow-wrap: anywhere;
+}
+
+.cm-guide-article h1 {
+    margin: 0 0 16px;
+    font-size: clamp(26px, 3vw, 38px);
+    line-height: 1.25;
+}
+
+.cm-guide-article h2 {
+    margin: 36px 0 16px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--surfaceAlt2Color);
+    font-size: clamp(20px, 2vw, 25px);
+    scroll-margin-top: 18px;
+}
+
+.cm-guide-article :is(p, ol, ul, pre, blockquote, .cm-guide-table) {
+    margin: 0 0 16px;
+}
+
+.cm-guide-article :is(ol, ul) {
+    padding-inline-start: 1.5em;
+}
+
+.cm-guide-article li + li {
+    margin-top: 8px;
+}
+
+.cm-guide-article :is(pre, blockquote, .cm-guide-table) {
+    border: 1px solid var(--surfaceAlt2Color);
+    border-radius: 8px;
+}
+
+.cm-guide-article :is(code, pre, blockquote) {
+    color: var(--surfaceTxtColor);
+    background: var(--surfaceAlt1Color);
+}
+
+.cm-guide-article :is(pre, .cm-guide-table) {
+    overflow-x: auto;
+}
+
+.cm-guide-article :is(pre, blockquote) {
+    padding: 14px 16px;
+}
+
+.cm-guide-article :is(pre code, blockquote p) {
+    margin: 0;
+    padding: 0;
+}
+
+.cm-guide-article table {
+    width: 100%;
+    min-width: 420px;
+    border-collapse: collapse;
+}
+
+.cm-guide-article :is(th, td) {
+    padding: 9px 14px;
+    text-align: start;
+    vertical-align: top;
+}
+
+.cm-guide-article th {
+    background: var(--surfaceAlt1Color);
+}
+
+.cm-guide-article td {
+    border-top: 1px solid var(--surfaceAlt2Color);
+}
+
+.cm-guide-nav {
+    position: sticky;
+    top: 8px;
+    display: grid;
+    gap: 4px;
+    padding-inline-start: 16px;
+    border-inline-start: 1px solid var(--surfaceAlt2Color);
+}
+
+.cm-guide-nav strong {
+    margin: 0 8px 4px;
+}
+
+.cm-guide-nav button,
+.cm-guide-nav a {
+    padding: 7px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    text-align: start;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.cm-guide-nav button:hover,
+.cm-guide-nav a:hover,
+.cm-guide-nav a[aria-current="page"] {
+    background: var(--surfaceAlt1Color);
+}
+
+@media (max-width: 860px) {
+    .cm-guide-layout {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 24px;
+    }
+
+    .cm-guide-nav {
+        grid-row: 1;
+        position: static;
+    }
+}

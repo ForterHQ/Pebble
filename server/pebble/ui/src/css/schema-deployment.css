@@ -1,0 +1,24 @@
+.schema-deploy-trigger { margin-top: .55rem; }
+.schema-deploy-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; justify-content: flex-end; background: rgb(9 16 27 / 42%); }
+.schema-deploy-drawer { width: min(620px, 100vw); height: 100%; display: flex; flex-direction: column; background: var(--surfaceColor); box-shadow: -12px 0 40px rgb(0 0 0 / 18%); }
+.schema-deploy-header { padding: 1.5rem; display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; border-bottom: 1px solid var(--surfaceAlt3Color); }
+.schema-deploy-header h2 { margin: 0 0 .35rem; font-size: 1.2rem; }
+.schema-deploy-header p { margin: 0; }
+.schema-deploy-content { flex: 1; overflow: auto; padding: 1rem 1.5rem; }
+.schema-deploy-empty { min-height: 240px; display: flex; align-items: center; justify-content: center; gap: .6rem; color: var(--surfaceTxtHintColor); }
+.schema-deploy-list { display: grid; gap: .75rem; }
+.schema-deploy-change { padding: 1rem; border: 1px solid var(--surfaceAlt3Color); border-radius: var(--borderRadius); }
+.schema-deploy-change-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: .55rem; }
+.schema-deploy-change code { font-size: .9rem; }
+.schema-deploy-change strong { display: block; }
+.schema-deploy-change p { margin: .35rem 0 0; color: var(--surfaceTxtHintColor); }
+.schema-deploy-change .schema-deploy-reason { color: var(--dangerColor); }
+.schema-deploy-badge { padding: .2rem .45rem; border-radius: 999px; font-size: .75rem; background: var(--surfaceAlt1Color); }
+.schema-deploy-change.is-blocked { border-color: var(--dangerColor); }
+.schema-deploy-change.is-blocked .schema-deploy-badge { color: var(--dangerColor); }
+.schema-deploy-footer { padding: 1rem 1.5rem; display: flex; align-items: center; justify-content: flex-end; gap: .6rem; border-top: 1px solid var(--surfaceAlt3Color); }
+.schema-deploy-footer .txt-hint { margin-right: auto; }
+.sync-environment-picker { display: inline-flex; align-items: center; gap: .35rem; padding-inline: .7rem; }
+.sync-environment-picker.development { color: #fff; }
+.sync-environment-picker.production { color: #ffe2e5; }
+@media (max-width: 640px) { .schema-deploy-footer { flex-wrap: wrap; } .schema-deploy-footer .txt-hint { flex-basis: 100%; } }

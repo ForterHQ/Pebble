@@ -1,0 +1,65 @@
+name: Pebble build and release
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: |
+            go.sum
+            server/pebble/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: server/pebble/ui/package-lock.json
+      - name: Build the admin console
+        run: |
+          npm ci
+          npm exec -- vite build
+        working-directory: server/pebble/ui
+      - name: Run server tests
+        run: make test
+      - name: Test the standalone JavaScript plugin
+        working-directory: server/pebble
+        run: go test -mod=readonly ./plugins/jsvm/...
+      - name: Package the server with its notices
+        run: |
+          make build
+          tar -czf pebble-linux-amd64.tar.gz -C bin pebble LICENSE THIRD_PARTY_NOTICES.md \
+            server/pebble/LICENSE.md server/pebble/SYNC_PLATFORM_FORK.md
+          sha256sum pebble-linux-amd64.tar.gz > checksums.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pebble-linux-amd64
+          path: |
+            pebble-linux-amd64.tar.gz
+            checksums.txt
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pebble-linux-amd64
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --generate-notes pebble-linux-amd64.tar.gz checksums.txt

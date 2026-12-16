@@ -1,0 +1,14 @@
+{
+  "url": "https://example.com:8443/api/x%2Fy?a=1&a=2",
+  "method": "POST",
+  "body": "{\"a\":1}",
+  "key": "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE",
+  "key_id": "session1",
+  "authorization": "Bearer abc",
+  "content_type": "application/json",
+  "content_digest": "sha-256=:AVq9f1zFei3ZS3WQ8ErYCEJzkF7jPsXOvq5iJ2qX+GI=:",
+  "created": 1700000000,
+  "nonce": "AAECAwQFBgcICQoLDA0ODw",
+  "signature_input": "sig1=(\"@method\" \"@authority\" \"@path\" \"@query\" \"content-digest\" \"authorization\" \"content-type\");created=1700000000;nonce=\"AAECAwQFBgcICQoLDA0ODw\";keyid=\"session1\";alg=\"hmac-sha256\";tag=\"sync-auth-v1\"",
+  "signature": "sig1=:sSNdH1YU9t3no4b1YbpoXGY3GKA9IGzaL2ch9ryZqD8=:"
+}
