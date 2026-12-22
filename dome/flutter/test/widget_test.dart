@@ -569,6 +569,133 @@ void main() {
     },
   );
 
+  testWidgets('adding and cancelling a tag closes the dialog safely', (
+    tester,
+  ) async {
+    final server = _TestServer(
+      (request) => switch (request.route) {
+        'methods' => _methods([_method('email')]),
+        'password/login' => _session(),
+        'events' => http.Response(': connected\n\n', 200),
+        _ => throw StateError('Unexpected route ${request.route}'),
+      },
+    );
+    await _mountApp(
+      tester,
+      PebbleDemo(defaultAddress: _defaultAddress, openClient: server.open),
+    );
+    await tester.enterText(_target, 'demo@example.test');
+    await tester.enterText(_password, 'fixture');
+    await _signIn(tester, server.clients.single, '登录');
+
+    final addTag = find.widgetWithText(ActionChip, '添加标签');
+    final name = find.widgetWithText(TextField, '名称');
+    await tester.tap(addTag);
+    await tester.pumpAndSettle();
+    await tester.enterText(name, '   ');
+    await _tap(tester, '保存');
+    expect(find.text('新建标签'), findsOneWidget);
+    await tester.enterText(name, '  工作  ');
+    await _tap(tester, '保存');
+    expect(tester.takeException(), isNull);
+    await _pumpUntil(
+      tester,
+      () => find.widgetWithText(InputChip, '工作').evaluate().isNotEmpty,
+    );
+    expect(find.widgetWithText(InputChip, '工作'), findsOneWidget);
+    expect(find.text('新建标签'), findsNothing);
+
+    await tester.tap(addTag);
+    await tester.pumpAndSettle();
+    await tester.enterText(name, '取消的标签');
+    await _tap(tester, '取消');
+    expect(tester.takeException(), isNull);
+    expect(find.text('新建标签'), findsNothing);
+    expect(find.widgetWithText(InputChip, '取消的标签'), findsNothing);
+    await server.dispose(tester);
+  });
+
+  testWidgets(
+    'creating, editing and cancelling a todo closes the dialog safely',
+    (tester) async {
+      final server = _TestServer(
+        (request) => switch (request.route) {
+          'methods' => _methods([_method('email')]),
+          'password/login' => _session(),
+          'events' => http.Response(': connected\n\n', 200),
+          _ => throw StateError('Unexpected route ${request.route}'),
+        },
+      );
+      await _mountApp(
+        tester,
+        PebbleDemo(defaultAddress: _defaultAddress, openClient: server.open),
+      );
+      await tester.enterText(_target, 'demo@example.test');
+      await tester.enterText(_password, 'fixture');
+      await _signIn(tester, server.clients.single, '登录');
+
+      final tagWritten = server.clients.single.database.execute(
+        const DatabaseMutation.create(
+          'tags',
+          id: 'work',
+          values: {'name': '工作', 'color': 'blue'},
+        ),
+      );
+      await _pumpUntil(
+        tester,
+        () => find.widgetWithText(InputChip, '工作').evaluate().isNotEmpty,
+      );
+      await tagWritten;
+
+      final title = find.widgetWithText(TextField, '标题');
+      final note = find.widgetWithText(TextField, '备注');
+      final tag = find.widgetWithText(FilterChip, '工作');
+      await tester.tap(find.widgetWithText(ActionChip, '添加待办'));
+      await tester.pumpAndSettle();
+      await tester.enterText(title, '  测试任务  ');
+      await tester.enterText(note, '  任务备注  ');
+      await tester.tap(tag);
+      await tester.pumpAndSettle();
+      await _tap(tester, '保存');
+      expect(tester.takeException(), isNull);
+      final created = find.widgetWithText(ListTile, '测试任务');
+      await _pumpUntil(tester, () => created.evaluate().isNotEmpty);
+      expect(
+        find.descendant(of: created, matching: find.text('工作')),
+        findsOneWidget,
+      );
+
+      await tester.tap(created);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(title).controller!.text, '测试任务');
+      expect(tester.widget<TextField>(note).controller!.text, '任务备注');
+      expect(tester.widget<FilterChip>(tag).selected, isTrue);
+      await tester.enterText(title, '修改后的任务');
+      await tester.enterText(note, '');
+      await tester.tap(tag);
+      await tester.pumpAndSettle();
+      await _tap(tester, '保存');
+      expect(tester.takeException(), isNull);
+      final edited = find.widgetWithText(ListTile, '修改后的任务');
+      await _pumpUntil(tester, () => edited.evaluate().isNotEmpty);
+      expect(created, findsNothing);
+      expect(
+        find.descendant(of: edited, matching: find.text('工作')),
+        findsNothing,
+      );
+
+      await tester.tap(edited);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(note).controller!.text, isEmpty);
+      await tester.enterText(title, '未保存的任务');
+      await _tap(tester, '取消');
+      expect(tester.takeException(), isNull);
+      expect(edited, findsOneWidget);
+      expect(find.widgetWithText(ListTile, '未保存的任务'), findsNothing);
+      await server.dispose(tester);
+    },
+  );
+
   testWidgets('a production build requires HTTPS and has no address editor', (
     tester,
   ) async {

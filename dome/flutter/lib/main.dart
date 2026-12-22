@@ -361,8 +361,10 @@ class _TodoPageState extends State<TodoPage> {
   }
 
   Future<void> _editTodo(DatabaseRow? row, List<DatabaseRow> tags) async {
-    final title = TextEditingController(text: row?['title'] as String?);
-    final note = TextEditingController(text: row?['note'] as String?);
+    final initialTitle = row?['title'] as String? ?? '';
+    final initialNote = row?['note'] as String? ?? '';
+    var title = initialTitle;
+    var note = initialNote;
     final selected = _tagIds(row?['tag_ids']).toSet();
     final values = await showDialog<Json>(
       context: context,
@@ -373,12 +375,14 @@ class _TodoPageState extends State<TodoPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(
-                  controller: title,
+                TextFormField(
+                  initialValue: initialTitle,
+                  onChanged: (value) => title = value,
                   decoration: const InputDecoration(labelText: '标题'),
                 ),
-                TextField(
-                  controller: note,
+                TextFormField(
+                  initialValue: initialNote,
+                  onChanged: (value) => note = value,
                   decoration: const InputDecoration(labelText: '备注'),
                 ),
                 Wrap(
@@ -409,10 +413,11 @@ class _TodoPageState extends State<TodoPage> {
             ),
             FilledButton(
               onPressed: () {
-                if (title.text.trim().isEmpty) return;
+                final trimmedTitle = title.trim();
+                if (trimmedTitle.isEmpty) return;
                 Navigator.pop(context, {
-                  'title': title.text.trim(),
-                  'note': note.text.trim(),
+                  'title': trimmedTitle,
+                  'note': note.trim(),
                   'tag_ids': sqliteJson(selected.toList()..sort()),
                   if (row == null) 'status': 'open',
                 });
@@ -423,9 +428,7 @@ class _TodoPageState extends State<TodoPage> {
         ),
       ),
     );
-    title.dispose();
-    note.dispose();
-    if (values == null) return;
+    if (!mounted || values == null) return;
     await _run(() async {
       await pebble.database.execute(
         row == null
@@ -436,28 +439,15 @@ class _TodoPageState extends State<TodoPage> {
   }
 
   Future<void> _addTag() async {
-    final name = await _prompt('新建标签', '名称');
-    if (name == null) return;
-    await _run(() async {
-      await pebble.database.execute(
-        DatabaseMutation.create(
-          'tags',
-          values: {'name': name, 'color': 'blue'},
-        ),
-      );
-    });
-  }
-
-  Future<String?> _prompt(String title, String label, {String? initial}) async {
-    final input = TextEditingController(text: initial);
-    final result = await showDialog<String>(
+    var draftName = '';
+    final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(title),
+        title: const Text('新建标签'),
         content: TextField(
-          controller: input,
-          decoration: InputDecoration(labelText: label),
+          decoration: const InputDecoration(labelText: '名称'),
           autofocus: true,
+          onChanged: (value) => draftName = value.trim(),
         ),
         actions: [
           TextButton(
@@ -466,8 +456,8 @@ class _TodoPageState extends State<TodoPage> {
           ),
           FilledButton(
             onPressed: () {
-              if (input.text.trim().isNotEmpty) {
-                Navigator.pop(context, input.text.trim());
+              if (draftName.isNotEmpty) {
+                Navigator.pop(context, draftName);
               }
             },
             child: const Text('保存'),
@@ -475,8 +465,15 @@ class _TodoPageState extends State<TodoPage> {
         ],
       ),
     );
-    input.dispose();
-    return result;
+    if (!mounted || name == null) return;
+    await _run(() async {
+      await pebble.database.execute(
+        DatabaseMutation.create(
+          'tags',
+          values: {'name': name, 'color': 'blue'},
+        ),
+      );
+    });
   }
 
   Future<void> _showFailures() => _run(() async {
