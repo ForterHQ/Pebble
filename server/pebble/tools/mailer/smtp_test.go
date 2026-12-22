@@ -1,6 +1,7 @@
 package mailer
 
 import (
+	"errors"
 	"io"
 	"net"
 	"net/mail"
@@ -204,7 +205,20 @@ func TestSMTPImplicitTLSAuthMarksConnectionEncrypted(t *testing.T) {
 	}
 }
 
-func TestSMTPClientKeepsConfiguredHeaderAndUsesAuthenticatedEnvelopeSender(t *testing.T) {
+func TestSMTPClientDeliveryFallback(t *testing.T) {
+	t.Run("accepted", func(t *testing.T) {
+		testSMTPClientDelivery(t, "250 message accepted", 0, nil)
+	})
+	t.Run("rejected", func(t *testing.T) {
+		testSMTPClientDelivery(t, "554 message rejected", 1, nil)
+	})
+	t.Run("connection lost before confirmation", func(t *testing.T) {
+		testSMTPClientDelivery(t, "", 0, errDeliveryUncertain)
+	})
+}
+
+func testSMTPClientDelivery(t *testing.T, finalReply string, wantFallback int, wantErr error) {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +277,10 @@ func TestSMTPClientKeepsConfiguredHeaderAndUsesAuthenticatedEnvelopeSender(t *te
 					body.WriteByte('\n')
 				}
 				messageData <- body.String()
-				_ = server.PrintfLine("250 message accepted")
+				if finalReply == "" {
+					return
+				}
+				_ = server.PrintfLine("%s", finalReply)
 			case upper == "QUIT":
 				_ = server.PrintfLine("221 closing connection")
 				return
@@ -288,13 +305,19 @@ func TestSMTPClientKeepsConfiguredHeaderAndUsesAuthenticatedEnvelopeSender(t *te
 		Username: "authorized@example.test",
 		Password: "smtp-password",
 	}
-	if err := client.Send(&Message{
+	backup := &testMailer{}
+	transport := &FallbackClient{Clients: []Mailer{client, backup}}
+	err = transport.Send(&Message{
 		From:    mail.Address{Name: "Pebble", Address: "pebble@example.test"},
 		To:      []mail.Address{{Address: "receiver@example.test"}},
 		Subject: "SMTP test",
 		Text:    "test body",
-	}); err != nil {
-		t.Fatalf("SMTP send failed: %v", err)
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("SMTP send returned %v, want %v", err, wantErr)
+	}
+	if backup.calls != wantFallback {
+		t.Fatalf("backup got %d calls, want %d", backup.calls, wantFallback)
 	}
 
 	select {

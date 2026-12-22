@@ -1,10 +1,29 @@
 #!/usr/bin/env python3
-"""Build and verify the real Swift -> HTTP -> Turso -> local SQLite path.
+"""Build and verify the real mobile SDK -> HTTP -> Turso -> local SQLite path.
 Uses an isolated temporary database and does not modify developer data.
 """
-import uuid, json, os, pathlib, secrets, socket, socketserver, subprocess, tempfile, threading, time, urllib.request, re, quopri
+import argparse, uuid, json, os, pathlib, secrets, shutil, socket, socketserver, subprocess, tempfile, threading, time, urllib.request, re, quopri
+
+parser = argparse.ArgumentParser()
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--flutter", action="store_true", help="run the Flutter SDK instead of Swift")
+mode.add_argument("--flutter-swift", action="store_true", help="test Flutter/Swift interoperability")
+mode.add_argument("--flutter-kotlin", action="store_true", help="test Flutter/Kotlin on the Android target selected by ANDROID_SERIAL")
+args = parser.parse_args()
 
 root = pathlib.Path(__file__).resolve().parent.parent
+if args.flutter_kotlin:
+    serial = os.environ.get('ANDROID_SERIAL')
+    sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
+    adb_path = shutil.which('adb') or (str(pathlib.Path(sdk) / 'platform-tools' / 'adb') if sdk else None)
+    if not serial or not serial.startswith('emulator-') or not adb_path:
+        parser.error('Set ANDROID_SERIAL to the test emulator and put adb on PATH or set ANDROID_HOME')
+    adb = [adb_path, '-s', serial]
+    android = root / 'dome/android'
+    subprocess.run(['./gradlew', 'assembleDebug', 'assembleDebugAndroidTest'], cwd=android, check=True)
+    for apk in ('apk/debug/dome-debug.apk', 'apk/androidTest/debug/dome-debug-androidTest.apk'):
+        subprocess.run(adb + ['install', '-r', str(android / 'build/outputs' / apk)], check=True)
+
 captured_mail = []
 class SMTPHandler(socketserver.StreamRequestHandler):
     def sendline(self, value): self.wfile.write((value + "\r\n").encode())
@@ -38,7 +57,8 @@ class SMTPServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
 with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
     binary = pathlib.Path(data)/'pebble'
-    subprocess.run(['make', 'build-sync-apple'], cwd=root, check=True)
+    if not (args.flutter or args.flutter_kotlin):
+        subprocess.run(['make', 'build-sync-apple'], cwd=root, check=True)
     subprocess.run(['go', 'build', '-tags', 'no_default_driver', '-o', str(binary), './server/cmd/pebble'], cwd=root, check=True)
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
@@ -147,7 +167,51 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
             config = api('/api/auth/v1/admin/config', token=admin)
             assert config['mode'] == 'development'
             test_env = dict(os.environ, SYNC_E2E_URL=base, SYNC_E2E_PASSWORD=user_password, SYNC_E2E_CREDENTIALS=json.dumps(auth), SYNC_E2E_EVENTS_CREDENTIALS=json.dumps(events_auth), SYNC_E2E_PRINCIPAL=auth['record']['collectionId']+':'+auth['record']['id'], SYNC_E2E_ADMIN=admin, CLANG_MODULE_CACHE_PATH='/private/tmp/sync-clang-cache')
-            subprocess.run(['swift','test','--package-path','sdk/ios','--filter',os.environ.get('PEBBLE_SWIFT_TEST_FILTER','testRealServer'),'--skip','HabitTests.testRealServerHabitApp'],cwd=root,env=test_env,check=True)
+            if args.flutter_swift:
+                swift_test = ['swift', 'test', '--package-path', 'sdk/ios', '--filter',
+                              'FlutterInteropTests.testExchangesChangesWithFlutter']
+                subprocess.run(['swift', 'build', '--build-tests', '--package-path', 'sdk/ios'],
+                               cwd=root, env=test_env, check=True)
+                test_env['PEBBLE_FLUTTER_INTEROP'] = 'interop-' + uuid.uuid4().hex
+                with subprocess.Popen(swift_test + ['--skip-build'], cwd=root, env=test_env) as swift:
+                    try:
+                        subprocess.run(['flutter', 'test', 'test/native_interop_test.dart'],
+                                       cwd=root / 'sdk/flutter', env=test_env, check=True)
+                        if swift.wait(timeout=60) != 0:
+                            raise RuntimeError('Swift Flutter interoperability test failed')
+                    finally:
+                        if swift.poll() is None:
+                            swift.terminate()
+            elif args.flutter_kotlin:
+                marker = 'interop-' + uuid.uuid4().hex
+                test_env.update(PEBBLE_FLUTTER_INTEROP=marker, PEBBLE_NATIVE_PEER='Kotlin')
+                kotlin = adb + ['shell', 'am', 'instrument', '-w', '-r',
+                                '-e', 'class', 'com.pebble.demo.PebbleSyncTest#interoperatesWithFlutterSdk',
+                                '-e', 'server', f'http://10.0.2.2:{port}', '-e', 'email', 'swift@example.test',
+                                '-e', 'password', user_password, '-e', 'flutterInterop', marker,
+                                'com.pebble.demo.test/androidx.test.runner.AndroidJUnitRunner']
+                with tempfile.TemporaryFile(mode='w+') as output:
+                    with subprocess.Popen(kotlin, stdout=output, stderr=subprocess.STDOUT) as peer:
+                        try:
+                            subprocess.run(['flutter', 'test', 'test/native_interop_test.dart'],
+                                           cwd=root / 'sdk/flutter', env=test_env, check=True)
+                            peer.wait(timeout=65)
+                        finally:
+                            if peer.poll() is None:
+                                peer.terminate()
+                                peer.wait(timeout=10)
+                            output.seek(0)
+                            report = output.read()
+                            print(report)
+                        if peer.returncode or 'OK (1 test)' not in report:
+                            raise RuntimeError('Kotlin Flutter interoperability test failed')
+            elif args.flutter:
+                subprocess.run(
+                    ['flutter', 'test', 'test/real_server_test.dart'],
+                    cwd=root / 'sdk/flutter', env=test_env, check=True,
+                )
+            else:
+                subprocess.run(['swift','test','--package-path','sdk/ios','--filter',os.environ.get('PEBBLE_SWIFT_TEST_FILTER','testRealServer'),'--skip','HabitTests.testRealServerHabitApp'],cwd=root,env=test_env,check=True)
         except Exception:
             log.seek(0)
             # Avoid printing bearer tokens from installer logs.

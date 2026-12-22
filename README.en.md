@@ -6,7 +6,7 @@ English · [简体中文](README.md)
 
 Pebble is a self-hosted, open-source Go backend with embedded Turso, bidirectional sync, user authentication, JavaScript cloud methods, and a built-in admin dashboard. Run one command to start the backend, with no separate database server or dashboard to deploy.
 
-Use the Swift or Kotlin SDK to let users read and write to local SQLite while offline. When a device reconnects, the SDK uploads queued writes and downloads changes the user is authorized to see.
+Use the Swift, Kotlin, or Flutter SDK to let users read and write to local SQLite while offline. When a device reconnects, the SDK uploads queued writes and downloads changes the user is authorized to see.
 
 ## Features
 
@@ -46,7 +46,9 @@ make build
 
 **Android** runs from `dome/android/` in Android Studio. Building requires JDK 17, Go 1.26, Android SDK 36, and NDK `28.2.13676358`. The app supports API 26 and later. The debug demo defaults to `http://10.0.2.2:8090` in the emulator. See the [Android SDK guide](sdk/android/README.md).
 
-The to-do demos use the `todos` and `tags` collections and their corresponding streams. Configure those collections and streams as described in the SDK guides to connect both apps to the same Development environment.
+**Flutter** runs from `dome/flutter/`. The Dart SDK connects directly to Pebble HTTP and exposes SQLite query snapshots as streams after commits. See the [Flutter SDK guide](sdk/flutter/README.md) and [demo setup](dome/flutter/README.md).
+
+The to-do demos use the `todos` and `tags` collections and their corresponding streams. Configure those collections and streams as described in the SDK guides to connect all three apps to the same Development environment.
 
 ## Repository layout
 
@@ -55,7 +57,7 @@ The to-do demos use the `todos` and `tags` collections and their corresponding s
 | [`server/cmd/pebble`](server/cmd/pebble) | Go server entry point and routing for the environments and shared admin domain. |
 | [`server/sync`](server/sync) | Sync service, protocol, rules, and the shared mobile sync engine. |
 | [`server/pebble`](server/pebble) | Server application core and bundled admin console. |
-| [`sdk/`](sdk) · [`dome/`](dome) | Swift and Kotlin SDKs and their demo apps. |
+| [`sdk/`](sdk) · [`dome/`](dome) | Swift, Kotlin, and Flutter SDKs and their demo apps. |
 | [`business/`](business) | JavaScript cloud method examples, type declarations, and Go extension guidance. |
 
 ## Documentation and tests
@@ -69,6 +71,8 @@ The linked technical guides are in Chinese.
 make test        # Run Go tests
 make test-swift  # Build the XCFramework and run Swift tests; requires Xcode
 make test-e2e    # Test Swift, HTTP, Turso, and local SQLite with temporary data; requires Xcode and Python 3
+make test-flutter
+make test-flutter-e2e
 ```
 
 ## License

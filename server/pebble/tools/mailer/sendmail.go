@@ -3,7 +3,9 @@ package mailer
 import (
 	"bytes"
 	"errors"
+	"io"
 	"mime"
+	"mime/quotedprintable"
 	"net/http"
 	"os/exec"
 	"strings"
@@ -41,13 +43,35 @@ func (c *Sendmail) Send(m *Message) error {
 }
 
 func (c *Sendmail) send(m *Message) error {
-	toAddresses := addressesToStrings(m.To, false)
+	cmdPath, err := findSendmailPath()
+	if err != nil {
+		return err
+	}
+
+	var message bytes.Buffer
+	if err := writeSendmailMessage(&message, m); err != nil {
+		return err
+	}
+
+	sendmail := exec.Command(cmdPath, "-i", "-t")
+	sendmail.Stdin = &message
+
+	return sendmail.Run()
+}
+
+func writeSendmailMessage(w io.Writer, m *Message) error {
+	body, contentType := m.Text, "text/plain"
+	if m.HTML != "" {
+		body, contentType = m.HTML, "text/html"
+	}
 
 	headers := make(http.Header)
 	headers.Set("Subject", mime.QEncoding.Encode("utf-8", m.Subject))
 	headers.Set("From", m.From.String())
-	headers.Set("Content-Type", "text/html; charset=UTF-8")
-	headers.Set("To", strings.Join(toAddresses, ","))
+	headers.Set("MIME-Version", "1.0")
+	headers.Set("Content-Type", contentType+"; charset=UTF-8")
+	headers.Set("Content-Transfer-Encoding", "quoted-printable")
+	headers.Set("To", strings.Join(addressesToStrings(m.To, false), ","))
 
 	if len(m.Cc) > 0 {
 		headers.Set("Cc", strings.Join(addressesToStrings(m.Cc, false), ","))
@@ -57,36 +81,18 @@ func (c *Sendmail) send(m *Message) error {
 		headers.Set("Bcc", strings.Join(addressesToStrings(m.Bcc, false), ","))
 	}
 
-	cmdPath, err := findSendmailPath()
-	if err != nil {
+	if err := headers.Write(w); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, "\r\n"); err != nil {
 		return err
 	}
 
-	var buffer bytes.Buffer
-
-	// write
-	// ---
-	if err := headers.Write(&buffer); err != nil {
+	encoded := quotedprintable.NewWriter(w)
+	if _, err := io.WriteString(encoded, body); err != nil {
 		return err
 	}
-	if _, err := buffer.Write([]byte("\r\n")); err != nil {
-		return err
-	}
-	if m.HTML != "" {
-		if _, err := buffer.Write([]byte(m.HTML)); err != nil {
-			return err
-		}
-	} else {
-		if _, err := buffer.Write([]byte(m.Text)); err != nil {
-			return err
-		}
-	}
-	// ---
-
-	sendmail := exec.Command(cmdPath, "-i", "-t")
-	sendmail.Stdin = &buffer
-
-	return sendmail.Run()
+	return encoded.Close()
 }
 
 func findSendmailPath() (string, error) {

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"time"
@@ -204,7 +205,6 @@ func (c *SMTPClient) sendMessage(auth smtp.Auth, message *Message, raw []byte) e
 		}
 		return fmt.Errorf("smtp greeting: %w", err)
 	}
-	defer func() { _ = client.Quit() }()
 
 	if c.LocalName != "" {
 		if err := client.Hello(c.LocalName); err != nil {
@@ -247,13 +247,24 @@ func (c *SMTPClient) sendMessage(auth smtp.Auth, message *Message, raw []byte) e
 		return fmt.Errorf("smtp data: %w", err)
 	}
 	if _, err := io.Copy(data, bytes.NewReader(raw)); err != nil {
-		_ = data.Close()
+		// Closing data would send the terminator and submit a partial message.
 		return fmt.Errorf("smtp message upload: %w", err)
 	}
 	if err := data.Close(); err != nil {
-		return fmt.Errorf("smtp message acceptance: %w", err)
+		var reply *textproto.Error
+		if errors.As(err, &reply) && reply.Code >= 400 && reply.Code < 600 {
+			return fmt.Errorf("smtp message rejected: %w", err)
+		}
+		return fmt.Errorf("smtp message acceptance: %w: %w", errDeliveryUncertain, err)
 	}
 
+	// The message was accepted. Allow a brief, best-effort SMTP shutdown.
+	shutdownDeadline := time.Now().Add(time.Second)
+	if deadline.Before(shutdownDeadline) {
+		shutdownDeadline = deadline
+	}
+	_ = conn.SetDeadline(shutdownDeadline)
+	_ = client.Quit()
 	return nil
 }
 

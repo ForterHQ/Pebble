@@ -6,7 +6,7 @@
 
 Pebble 是一个可自托管的开源 Go 后端。一个 `pebble` 可执行文件内置 Turso 数据库、双向同步、用户认证、JavaScript 云方法和中文管理后台。一条命令即可启动，无需单独部署数据库服务或后台前端。
 
-用 Swift 或 Kotlin SDK 接入应用。用户断网时仍可读写本地 SQLite，重新联网后，SDK 会上传待同步的写入，并下载用户有权访问的变更。
+用 Swift、Kotlin 或 Flutter SDK 接入应用。用户断网时仍可读写本地 SQLite，重新联网后，SDK 会上传待同步的写入，并下载用户有权访问的变更。
 
 ## 功能
 
@@ -46,7 +46,9 @@ make build
 
 **Android** 用 Android Studio 打开 `dome/android/`。构建需要 JDK 17、Go 1.26、Android SDK 36 和 NDK `28.2.13676358`，应用最低支持 API 26。Debug 示例在模拟器中默认连接 `http://10.0.2.2:8090`。详见 [Android SDK 文档](sdk/android/README.md)。
 
-待办示例依赖 `todos` 和 `tags` 集合及相应的同步流。按 SDK 文档配置字段和流后，两端可连接同一个 Development 环境。
+**Flutter** 从 `dome/flutter/` 启动待办示例。SDK 直接访问 Pebble HTTP API，通过 Dart Stream 观察 SQLite 提交后的查询结果。详见 [Flutter SDK 接入文档](sdk/flutter/README.md)和 [示例配置](dome/flutter/README.md)。
+
+待办示例依赖 `todos` 和 `tags` 集合及相应的同步流。按 SDK 文档配置字段和流后，三个示例可连接同一个 Development 环境。
 
 ## 仓库结构
 
@@ -55,7 +57,7 @@ make build
 | [`server/cmd/pebble`](server/cmd/pebble) | Go 服务入口，路由到独立环境与公共管理员域。 |
 | [`server/sync`](server/sync) | 同步服务、协议、规则和移动端共用的同步引擎。 |
 | [`server/pebble`](server/pebble) | 服务端应用核心与内置管理后台。 |
-| [`sdk/`](sdk) · [`dome/`](dome) | Swift、Kotlin SDK 和对应的示例应用。 |
+| [`sdk/`](sdk) · [`dome/`](dome) | Swift、Kotlin、Flutter SDK 和对应的示例应用。Flutter 微信授权提供独立适配器。 |
 | [`business/`](business) | JavaScript 云方法示例、类型定义和 Go 扩展接入说明。 |
 
 ## 文档与验证
@@ -67,6 +69,8 @@ make build
 make test        # Go 测试
 make test-swift  # 构建 XCFramework 并运行 Swift 测试，需要 Xcode
 make test-e2e    # 用临时数据目录验证 Swift、HTTP、Turso 和本地 SQLite，需要 Xcode 与 Python 3
+make test-flutter
+make test-flutter-e2e
 ```
 
 ## 许可证

@@ -74,7 +74,13 @@ func (s *Service) bind(e *core.ServeEvent) {
 		if err != nil {
 			return err
 		}
-		return re.JSON(200, map[string]any{"methods": methods, "registration_enabled": p.Registration, "product_name": productName(re.App, locale), "mode": s.Mode})
+		return re.JSON(200, map[string]any{
+			"methods":              methods,
+			"registration_enabled": p.Registration,
+			"password_min_length":  p.PasswordMin,
+			"product_name":         productName(re.App, locale),
+			"mode":                 s.Mode,
+		})
 	})
 	e.Router.POST("/api/auth/v1/challenges", s.sendCode)
 	e.Router.POST("/api/auth/v1/verify", s.verifyCode)

@@ -1,0 +1,17 @@
+name: pebble_flutter_wechat
+description: Optional native WeChat authorization adapter for the Pebble Flutter SDK.
+version: 0.1.0-dev.1
+publish_to: none
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.50.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  fluwx_no_pay: ^6.0.6
+  pebble_flutter:
+    path: ../flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  http: ^1.6.0

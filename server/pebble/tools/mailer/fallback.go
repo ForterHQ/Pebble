@@ -6,7 +6,11 @@ import (
 	"github.com/pebble/pebble/tools/hook"
 )
 
-// FallbackClient tries mailers in order and returns after the first accepted send.
+// errDeliveryUncertain means the transport may have accepted the message.
+var errDeliveryUncertain = errors.New("mail delivery could not be confirmed")
+
+// FallbackClient tries mailers in order until one accepts the message or its
+// acceptance cannot be determined.
 type FallbackClient struct {
 	Clients []Mailer
 	onSend  *hook.Hook[*SendEvent]
@@ -25,6 +29,9 @@ func (c *FallbackClient) Send(message *Message) error {
 		for _, client := range c.Clients {
 			if err := client.Send(m); err != nil {
 				failures = append(failures, err)
+				if errors.Is(err, errDeliveryUncertain) {
+					break
+				}
 				continue
 			}
 			return nil

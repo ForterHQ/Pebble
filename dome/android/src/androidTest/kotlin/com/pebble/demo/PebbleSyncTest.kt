@@ -268,4 +268,40 @@ class PebbleSyncTest {
         }
     }
 
+    @Test fun interoperatesWithFlutterSdk() = runBlocking {
+        val url = args.getString("server")
+        val email = args.getString("email")
+        val password = args.getString("password")
+        val marker = args.getString("flutterInterop")
+        assumeTrue("Start the Flutter peer on the same Development server", url != null && email != null && password != null && marker != null)
+        val root = File(context.cacheDir, UUID.randomUUID().toString())
+        val pebble = Pebble(context, checkNotNull(url), persistSession = false, databaseDirectory = root, environment = PebbleEnvironment.DEVELOPMENT)
+        try {
+            pebble.auth.login(checkNotNull(email), checkNotNull(password))
+            pebble.database.replaceSchema(Json.parseToJsonElement(
+                """{"tables":[{"name":"notes","columns":[{"name":"title","type":"text"}]}]}"""
+            ).jsonObject)
+            pebble.subscribe("notes")
+            pebble.realtime.start()
+            pebble.setSyncEnabled(true)
+            val records = pebble.database.watch(DatabaseSQL(
+                "SELECT id, title FROM notes WHERE title IN (?, ?, ?)",
+                listOf("from Flutter", "from Kotlin", "complete").map { JsonPrimitive("$marker $it") }
+            ))
+            val fromFlutter = withTimeout(60_000) {
+                records.first { rows -> rows.any { it["title"] == JsonPrimitive("$marker from Flutter") } }
+            }
+            val id = fromFlutter.single { it["title"] == JsonPrimitive("$marker from Flutter") }
+                .getValue("id").jsonPrimitive.content
+            pebble.database.execute(DatabaseMutation("notes", "update", id, mapOf("title" to JsonPrimitive("$marker from Kotlin"))))
+            withTimeout(60_000) {
+                records.first { rows -> rows.any { it["id"] == JsonPrimitive(id) && it["title"] == JsonPrimitive("$marker complete") } }
+            }
+            assertTrue(pebble.database.syncFailures().isEmpty())
+        } finally {
+            pebble.close()
+            root.deleteRecursively()
+        }
+    }
+
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/mail"
 	"regexp"
 	"strings"
@@ -157,7 +158,7 @@ func (s *Service) passwordHash(app core.App, password string) (string, error) {
 		return "", err
 	}
 	if utf8.RuneCountInString(password) < p.PasswordMin {
-		return "", errors.New("密码长度不足")
+		return "", fmt.Errorf("密码至少需要 %d 个字符", p.PasswordMin)
 	}
 	normalized := strings.ToLower(strings.TrimSpace(password))
 	for _, common := range []string{"passwordpassword", "123456789012345", "1234567890123456", "qwertyuiopasdfgh", "correct horse battery staple", "aaaaaaaaaaaaaaa"} {

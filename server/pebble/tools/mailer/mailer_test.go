@@ -1,12 +1,53 @@
 package mailer
 
 import (
+	"bytes"
 	"fmt"
 	"io"
+	"mime/quotedprintable"
 	"net/mail"
 	"strings"
 	"testing"
 )
+
+func TestSendmailMessageFormatsItsBody(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		html        string
+		contentType string
+		body        string
+	}{
+		{"plain text", "", "text/plain", "验证码：123456\r\n请在 <5 分钟> 内使用。"},
+		{"HTML template", "<p>验证码：123456</p>", "text/html", "<p>验证码：123456</p>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var raw bytes.Buffer
+			err := writeSendmailMessage(&raw, &Message{
+				From: mail.Address{Address: "sender@example.test"},
+				To:   []mail.Address{{Address: "recipient@example.test"}},
+				Text: "验证码：123456\n请在 <5 分钟> 内使用。",
+				HTML: tc.html,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			message, err := mail.ReadMessage(&raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := message.Header.Get("Content-Type"); got != tc.contentType+"; charset=UTF-8" {
+				t.Fatalf("unexpected content type %q", got)
+			}
+			if got := message.Header.Get("Content-Transfer-Encoding"); got != "quoted-printable" {
+				t.Fatalf("unexpected transfer encoding %q", got)
+			}
+			body, err := io.ReadAll(quotedprintable.NewReader(message.Body))
+			if err != nil || string(body) != tc.body {
+				t.Fatalf("unexpected body %q, error: %v", body, err)
+			}
+		})
+	}
+}
 
 func TestAddressesToStrings(t *testing.T) {
 	t.Parallel()

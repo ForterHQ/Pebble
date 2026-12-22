@@ -1,4 +1,4 @@
-.PHONY: build test test-swift test-e2e build-sync-apple
+.PHONY: build test test-swift test-e2e test-flutter test-flutter-e2e build-sync-apple
 
 build:
 	go build -tags no_default_driver -o bin/pebble ./server/cmd/pebble
@@ -17,3 +17,11 @@ test-swift: build-sync-apple
 
 test-e2e:
 	python3 scripts/e2e.py
+
+test-flutter:
+	cd sdk/flutter && flutter test
+	cd sdk/flutter_wechat && flutter test
+	cd dome/flutter && flutter test
+
+test-flutter-e2e:
+	python3 scripts/e2e.py --flutter
