@@ -358,6 +358,26 @@ actor RealtimeSyncCoordinator {
         syncSettingChanges.removeListener()
     }
 
+    func userProfiles(_ ids: [String]) throws -> [String: CachedUserProfile] {
+        guard !readerClosed else { throw PebbleError.accountMismatch }
+        return try localDatabase.userProfiles(ids)
+    }
+
+    func storeUserProfiles(_ profiles: [UserProfile], removing ids: [String], checked: Int64) throws {
+        guard !readerClosed else { throw PebbleError.accountMismatch }
+        try localDatabase.storeUserProfiles(profiles, removing: ids, checked: checked)
+    }
+
+    func userAvatar(id: String, version: String, cutoff: Int64) throws -> Data? {
+        guard !readerClosed else { throw PebbleError.accountMismatch }
+        return try localDatabase.userAvatar(id: id, version: version, cutoff: cutoff)
+    }
+
+    func storeUserAvatar(_ data: Data, id: String, version: String) throws {
+        guard !readerClosed else { throw PebbleError.accountMismatch }
+        try localDatabase.storeUserAvatar(data, id: id, version: version)
+    }
+
     func replaceSchema(_ schema: [String: JSONValue]) throws {
         let data = try JSONEncoder().encode(schema)
         try cInput(String(decoding: data, as: UTF8.self)) { try bridgeError(PebbleSyncReplaceSchema(db, $0)) }

@@ -93,6 +93,9 @@ func (s *Service) bind(e *core.ServeEvent) {
 	e.Router.GET("/api/auth/v1/events", s.streamEvents).Bind(s.Middleware(false), apis.SkipSuccessActivityLog())
 	e.Router.POST("/api/auth/v1/me/profile", s.updateProfile).Bind(s.Middleware(true))
 	e.Router.GET("/api/auth/v1/me/avatar", s.serveAvatar).Bind(s.Middleware(false))
+	e.Router.GET("/api/auth/v1/users/{id}", s.readUserProfile).Bind(s.Middleware(false))
+	e.Router.POST("/api/auth/v1/users/lookup", s.lookupUserProfiles).Bind(s.MiddlewareWithBodyLimit(false, 8192))
+	e.Router.GET("/api/auth/v1/users/{id}/avatar/{version}", s.readUserAvatar).Bind(s.Middleware(false))
 	e.Router.POST("/api/auth/v1/me/extra", func(re *core.RequestEvent) error {
 		var req struct {
 			Extra map[string]any `json:"extra"`

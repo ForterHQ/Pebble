@@ -81,3 +81,20 @@ A single-choice enum uses `integer` or `text` according to its server field defi
 ```
 
 SQLite stores the multi-select value as JSON text, such as `[0,2]`. Synchronization sends the value as a JSON array. An empty single selection is SQL `NULL`. An empty multiple selection is `[]`.
+
+## 获取其他用户的展示资料
+
+`pebble.users.get` 按 ID 查单人，`getMany` 一次查询最多 50 个不同的 ID。结果只包含登录者可见的展示资料。
+
+```kotlin
+// 从 ViewModel 加载，Compose 使用 collectAsStateWithLifecycle 观察本地快照。
+val profiles = pebble.users.watchMany(senderIds)
+viewModelScope.launch { pebble.users.getMany(senderIds) }
+
+// 下拉刷新时由 ViewModel 调用。保存后 profiles 会发出新快照。
+viewModelScope.launch {
+    pebble.users.getMany(senderIds, policy = UserFetchPolicy.RemoteAndStore)
+}
+```
+
+默认 `CacheFirst` 优先读新鲜缓存。`LocalOnly` 只读本地，`RemoteOnly` 直接读远端，`RemoteAndStore` 读取后保存并通知本地观察者。用 `pebble.users.avatar(profile)` 获取头像字节，版本变化时重新加载。缓存按登录账号隔离，5 分钟内视为新鲜，离线最多展示 24 小时。查询确认用户不可见时清理本地资料和头像。

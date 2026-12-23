@@ -63,6 +63,54 @@ struct GRDBSyncDatabase {
                     enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
                 )
                 """)
+            try db.execute(sql: """
+                CREATE TABLE IF NOT EXISTS pebble_user_profiles (
+                  id TEXT PRIMARY KEY, profile TEXT NOT NULL, checked INTEGER NOT NULL,
+                  avatar_version TEXT, avatar BLOB
+                )
+                """)
+        }
+    }
+
+    func userProfiles(_ ids: [String]) throws -> [String: CachedUserProfile] {
+        guard !ids.isEmpty else { return [:] }
+        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        return try pool.read { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT profile, checked FROM pebble_user_profiles WHERE id IN (\(placeholders))",
+                                        arguments: StatementArguments(ids))
+            return try Dictionary(uniqueKeysWithValues: rows.map { row in
+                let json: String = row["profile"]
+                let profile = try JSONDecoder().decode(UserProfile.self, from: Data(json.utf8))
+                return (profile.id, CachedUserProfile(profile: profile, checked: row["checked"]))
+            })
+        }
+    }
+
+    func storeUserProfiles(_ profiles: [UserProfile], removing ids: [String], checked: Int64) throws {
+        try writer.write { db in
+            for id in ids { try db.execute(sql: "DELETE FROM pebble_user_profiles WHERE id=?", arguments: [id]) }
+            for profile in profiles {
+                let json = String(decoding: try JSONEncoder().encode(profile), as: UTF8.self)
+                try db.execute(sql: """
+                    INSERT INTO pebble_user_profiles(id, profile, checked, avatar_version) VALUES (?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET profile=excluded.profile, checked=excluded.checked,
+                      avatar=CASE WHEN avatar_version IS excluded.avatar_version THEN avatar END,
+                      avatar_version=excluded.avatar_version
+                    """, arguments: [profile.id, json, checked, profile.avatarVersion])
+            }
+        }
+    }
+
+    func userAvatar(id: String, version: String, cutoff: Int64) throws -> Data? {
+        try pool.read { db in
+            try Data.fetchOne(db, sql: "SELECT avatar FROM pebble_user_profiles WHERE id=? AND avatar_version=? AND checked>?",
+                              arguments: [id, version, cutoff])
+        }
+    }
+
+    func storeUserAvatar(_ data: Data, id: String, version: String) throws {
+        try writer.write { db in
+            try db.execute(sql: "UPDATE pebble_user_profiles SET avatar=? WHERE id=? AND avatar_version=?", arguments: [data, id, version])
         }
     }
 

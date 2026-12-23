@@ -22,6 +22,7 @@ class _PebbleRuntime {
     realtime = _RuntimeRealtime._(this);
     functions = _RuntimeFunctions._(auth);
     storage = _RuntimeStorage._(auth);
+    users = _RuntimeUsers(this);
     _authEvents = auth.events.listen((user) {
       if (user?.principal != _principal) {
         _principal = user?.principal;
@@ -46,6 +47,7 @@ class _PebbleRuntime {
   late final _RuntimeRealtime realtime;
   late final _RuntimeFunctions functions;
   late final _RuntimeStorage storage;
+  late final _RuntimeUsers users;
   late final StreamSubscription<PebbleUser?> _authEvents;
   final _syncState = StateStream<SyncCoordinator?>(null);
 
@@ -278,6 +280,7 @@ class _PebbleRuntime {
       ]);
     } finally {
       if (_ownsHttp) _http.close();
+      await users.changes.close();
       await _syncState.close();
     }
   }

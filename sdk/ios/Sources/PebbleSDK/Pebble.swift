@@ -9,6 +9,7 @@ public final class Pebble: Sendable {
     public let database: DatabaseClient
     public let functions: FunctionsClient
     public let storage: StorageClient
+    public let users: UsersClient
 
     /// The active account's setting on this device. New databases start paused.
     public func syncEnabled() async throws -> Bool {
@@ -47,5 +48,6 @@ public final class Pebble: Sendable {
         self.realtime = RealtimeClient(database: database, auth: auth)
         self.functions = FunctionsClient(baseURL: url, auth: auth)
         self.storage = StorageClient(auth: auth)
+        self.users = UsersClient(auth: auth, database: database)
     }
 }

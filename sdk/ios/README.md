@@ -156,3 +156,27 @@ A single-choice enum uses `integer` or `text` according to its server field defi
 ```
 
 SQLite stores the multi-select value as JSON text, such as `[0,2]`. Synchronization sends the value as a JSON array. An empty single selection is SQL `NULL`. An empty multiple selection is `[]`.
+
+## 获取其他用户的展示资料
+
+`pebble.users.get` 按 ID 查单人，`getMany` 一次查询最多 50 个不同的 ID。结果只包含登录者可见的展示资料。
+
+```swift
+// SwiftUI 使用 .task 并在视图离开时自动取消观察。
+.task(id: senderIDs) {
+    let stream = await pebble.users.watchMany(senderIDs)
+    do {
+        for try await snapshot in stream { profiles = snapshot }
+    } catch { loadError = error }
+}
+.task(id: senderIDs) {
+    do { _ = try await pebble.users.getMany(senderIDs) }
+    catch { loadError = error }
+}
+.refreshable {
+    do { _ = try await pebble.users.getMany(senderIDs, policy: .remoteAndStore) }
+    catch { loadError = error }
+}
+```
+
+默认 `.cacheFirst` 优先读新鲜缓存。`.localOnly` 只读本地，`.remoteOnly` 直接读远端，`.remoteAndStore` 读取后保存并通知本地观察者。用 `try await pebble.users.avatar(profile)` 获取头像数据，版本变化时重新加载。缓存按登录账号隔离，5 分钟内视为新鲜，离线最多展示 24 小时。查询确认用户不可见时清理本地资料和头像。

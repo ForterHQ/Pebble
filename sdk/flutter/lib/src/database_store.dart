@@ -78,6 +78,9 @@ class _Store {
         CREATE TABLE IF NOT EXISTS pebble_identity (key INTEGER PRIMARY KEY CHECK(key=1),
           owner TEXT NOT NULL, client TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS pebble_versions (name TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS pebble_user_profiles (
+          id TEXT PRIMARY KEY, profile TEXT NOT NULL, checked INTEGER NOT NULL,
+          avatar_version TEXT, avatar BLOB);
         CREATE TABLE IF NOT EXISTS pebble_schema (name TEXT PRIMARY KEY, definition TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS pebble_capture (tx INTEGER PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS pebble_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -214,6 +217,14 @@ class _Store {
         resync(arg as (bool, bool));
       case 'clear':
         clear(arg as (bool, bool, bool));
+      case 'storeProfiles':
+        _storeProfiles(arg as (List<String>, List<Json>, int));
+      case 'storeUserAvatar':
+        final (id, version, bytes) = arg as (String, String, Uint8List);
+        db.execute(
+          'UPDATE pebble_user_profiles SET avatar=? WHERE id=? AND avatar_version=?',
+          [bytes, id, version],
+        );
       case 'close':
         db.close();
       default:
@@ -223,6 +234,8 @@ class _Store {
   }
 
   Object? _result(String name, Object? arg) => switch (name) {
+    'userProfiles' => _userProfiles(arg as List<String>),
+    'userAvatar' => _userAvatar(arg as (String, String, int)),
     'query' => query(arg as DatabaseSql),
     'read' => read(arg as List<DatabaseSql>),
     'write' => write(arg as List<DatabaseSql>),
@@ -249,6 +262,57 @@ class _Store {
     'firstFailure' => firstFailure(arg as (int, int)),
     _ => throw StateError('Unknown SQLite command $name'),
   };
+
+  List<Json> _userProfiles(List<String> ids) {
+    if (ids.isEmpty) return [];
+    final placeholders = List.filled(ids.length, '?').join(',');
+    return db
+        .select(
+          'SELECT profile, checked FROM pebble_user_profiles WHERE id IN ($placeholders)',
+          ids,
+        )
+        .map(
+          (row) => {
+            ...object(jsonDecode(row['profile'] as String)),
+            'checked': row['checked'],
+          },
+        )
+        .toList();
+  }
+
+  Uint8List? _userAvatar((String, String, int) input) {
+    final (id, version, cutoff) = input;
+    final rows = db.select(
+      'SELECT avatar FROM pebble_user_profiles WHERE id=? AND avatar_version=? AND checked>?',
+      [id, version, cutoff],
+    );
+    return rows.isEmpty ? null : rows.single['avatar'] as Uint8List?;
+  }
+
+  void _storeProfiles((List<String>, List<Json>, int) input) {
+    final (removed, profiles, checked) = input;
+    transaction(() {
+      for (final id in removed) {
+        db.execute('DELETE FROM pebble_user_profiles WHERE id=?', [id]);
+      }
+      for (final profile in profiles) {
+        db.execute(
+          '''
+          INSERT INTO pebble_user_profiles(id, profile, checked, avatar_version) VALUES (?,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET profile=excluded.profile, checked=excluded.checked,
+            avatar=CASE WHEN avatar_version IS excluded.avatar_version THEN avatar END,
+            avatar_version=excluded.avatar_version
+        ''',
+          [
+            profile['id'],
+            jsonEncode(profile),
+            checked,
+            profile['avatarVersion'],
+          ],
+        );
+      }
+    });
+  }
 
   T transaction<T>(T Function() execute) {
     db.execute('BEGIN IMMEDIATE');

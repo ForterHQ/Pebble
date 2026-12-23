@@ -107,3 +107,22 @@ ANDROID_SERIAL=emulator-5554 python3 scripts/e2e.py --flutter-kotlin
 ```
 
 文本多选使用 `enum_text_array`。例如使用 `sqliteJson([0, 2])` 写入本地多选列。空单选为 `null`，空多选为 `sqliteJson([])`。
+
+## 获取其他用户的展示资料
+
+从任务或消息拿到用户 ID 后，用 `pebble.users.get` 查询单人，或用 `getMany` 查询最多 50 个不同的 ID。SDK 返回按 ID 索引的可见资料。
+
+```dart
+// 在 initState 保存这个 Stream，交给 StreamBuilder 展示本地快照。
+final profiles = pebble.users.watchMany(senderIds);
+await pebble.users.getMany(senderIds); // 优先使用新鲜缓存
+
+// 下拉刷新时，从服务端取最新资料并保存，StreamBuilder 随后收到本地快照。
+await pebble.users.getMany(senderIds, policy: UserFetchPolicy.remoteAndStore);
+
+// 只查询本地，或直接取一次远端的当前资料。
+final offline = await pebble.users.get(senderId, policy: UserFetchPolicy.localOnly);
+final current = await pebble.users.get(senderId, policy: UserFetchPolicy.remoteOnly);
+```
+
+头像用 `await pebble.users.avatar(profile)` 读取，可将得到的字节交给 `Image.memory`。当 `profile.avatarVersion` 改变时重新加载。缓存按登录账号隔离，默认 5 分钟内视为新鲜，离线最多展示 24 小时。查询确认用户不可见时，SDK 会移除其本地资料和头像。页面打开、回到前台或下拉时由应用调用查询，`watch` 和 `watchMany` 响应本地提交。

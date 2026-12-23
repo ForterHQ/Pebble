@@ -24,6 +24,7 @@ import 'transport.dart';
 part 'pebble_runtime.dart';
 part 'pebble_worker.dart';
 part 'pebble_auth.dart';
+part 'pebble_users.dart';
 
 class Pebble {
   Pebble(
@@ -52,6 +53,7 @@ class Pebble {
     realtime = RealtimeClient._(_host);
     functions = FunctionsClient._(_host);
     storage = StorageClient._(_host);
+    users = UsersClient._(_host);
   }
 
   final PebbleOptions options;
@@ -62,6 +64,7 @@ class Pebble {
   late final RealtimeClient realtime;
   late final FunctionsClient functions;
   late final StorageClient storage;
+  late final UsersClient users;
 
   static final _enabled = (_PebbleRuntime runtime, Null _) =>
       runtime.syncEnabled();

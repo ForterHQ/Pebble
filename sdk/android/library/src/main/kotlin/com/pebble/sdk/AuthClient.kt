@@ -321,6 +321,12 @@ class AuthClient internal constructor(
 
     suspend fun send(original: Request): ByteArray = send(original, state.value.generation)
 
+    internal suspend fun sendProfileRequest(original: Request, account: AccountKey): ByteArray {
+        val current = state.value
+        if (current.account != account) throw PebbleException.AccountMismatch()
+        return send(original, current.generation)
+    }
+
     private suspend fun send(original: Request, version: Long): ByteArray {
         val (request, credentials) = authorized(original, version)
         return try {

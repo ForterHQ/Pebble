@@ -43,6 +43,7 @@ class Pebble(
     val realtime = RealtimeClient(database, auth)
     val functions = FunctionsClient(auth)
     val storage = StorageClient(auth)
+    val users = UsersClient(auth, database)
 
     suspend fun syncEnabled() = database.syncEnabled()
     suspend fun setSyncEnabled(enabled: Boolean) = database.setSyncEnabled(enabled)

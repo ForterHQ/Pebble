@@ -93,6 +93,11 @@ class DatabaseClient internal constructor(
     suspend fun writeTransaction(statements: List<DatabaseSQL>) = database().write(queued = { it != 0L }) { it.write(wire.encodeToString(statements)) }
     suspend fun query(statement: DatabaseSQL): List<DatabaseRow> = database().query(statement)
     suspend fun watch(statement: DatabaseSQL): Flow<List<DatabaseRow>> = reader().watch(listOf(statement)).map { it.single() }
+    internal suspend fun <T> withUserProfiles(account: AccountKey, action: (UserProfileCache) -> T): T {
+        val db = database()
+        if (db.account != account) throw PebbleException.AccountMismatch()
+        return db.withUserProfiles(action)
+    }
     suspend fun execute(mutation: DatabaseMutation) = database().execute(mutation)
     suspend fun syncInBackground() = database().syncInBackground()
     suspend fun synchronize() = database().synchronize()
@@ -219,7 +224,7 @@ private data class EngineStatus(
 
 internal class SyncDatabase(
     val account: AccountKey,
-    path: File,
+    private val path: File,
     identity: String,
     context: Context,
     baseURL: HttpUrl,
@@ -231,6 +236,7 @@ internal class SyncDatabase(
     private val scope: CoroutineScope,
 ) {
     private val mutex = Mutex()
+    private var profileCache: UserProfileCache? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val dataWake = Channel<Unit>(Channel.CONFLATED)
     private val sharedDataWake = Channel<Unit>(Channel.CONFLATED)
@@ -309,10 +315,20 @@ internal class SyncDatabase(
         }
     }
 
+    suspend fun <T> withUserProfiles(operation: (UserProfileCache) -> T): T = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            checkAccount()
+            val cache = profileCache ?: UserProfileCache.open(path).also { profileCache = it }
+            operation(cache).also { checkAccount() }
+        }
+    }
+
     suspend fun close() = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!open.value) return@withLock
             open.value = false
+            profileCache?.close()
+            profileCache = null
             versions.value = null
             stopInternal()
             handles.keys.forEach { it.transition(DatabaseSubscriptionState.Unsubscribed) }

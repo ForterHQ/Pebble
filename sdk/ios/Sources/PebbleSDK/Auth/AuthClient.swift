@@ -390,6 +390,17 @@ public actor AuthClient {
         try await send(original, generation: generation)
     }
 
+    func sendProfileRequest(_ path: String, body: Data? = nil, account: DatabaseSession) async throws -> Data {
+        guard databaseSession == account else { throw PebbleError.accountMismatch }
+        var request = try self.request(path)
+        if let body {
+            request.httpMethod = "POST"
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return try await send(request, generation: generation)
+    }
+
     private func send(_ original: URLRequest, generation version: Int) async throws -> Data {
         let request = try await authorize(original)
         guard version == generation else { throw PebbleError.accountMismatch }
