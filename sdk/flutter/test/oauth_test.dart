@@ -56,6 +56,7 @@ void main() {
         environment: PebbleEnvironment.development,
       ),
       sessionStore: store,
+      deviceIdProvider: () async => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       httpClient: transport,
       databaseDirectory: () async => directory,
     );
@@ -122,6 +123,7 @@ void main() {
           environment: PebbleEnvironment.development,
         ),
         sessionStore: store,
+        deviceIdProvider: () async => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         httpClient: transport,
         databaseDirectory: () async => directory,
       );

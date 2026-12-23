@@ -20,6 +20,7 @@ void main() {
           persistSession: false,
         ),
         databaseDirectory: () async => directory,
+        deviceIdProvider: () async => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       );
       try {
         await pebble.auth.loginWithPassword(

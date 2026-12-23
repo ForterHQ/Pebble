@@ -229,13 +229,21 @@ func (s *Service) completeOAuth(re *core.RequestEvent) error {
 				return err
 			}
 		}
-		out, err = s.issue(tx, u, i.ID, req.DeviceInfo, re.RemoteIP(), re.Request.UserAgent())
+		issue := s.login
+		if c.Purpose == "bind" {
+			issue = s.issue
+		}
+		out, err = issue(tx, u, i.ID, req.DeviceInfo, re.RemoteIP(), re.Request.UserAgent())
 		return err
 	})
 	if err != nil {
 		return fail(re, 400, "OAUTH_FAILED", "身份已被绑定或当前账号不允许此操作")
 	}
-	s.audit(re.App, "login.oauth", "ok", "user", out.Record.ID, "")
+	event := "login.oauth"
+	if c.Purpose == "bind" {
+		event = "identity.bind.oauth"
+	}
+	s.audit(re.App, event, "ok", "user", out.Record.ID, "")
 	return re.JSON(200, out)
 }
 func (s *Service) revokeExternal(app core.App, i Identity) error {

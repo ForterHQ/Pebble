@@ -841,6 +841,10 @@ func (r *runner) finalizeActivePropsProcessing(collection *Collection, prop stri
 		}
 	}
 
+	if enum, ok := field.(*SelectField); ok && !enum.IsMultiple() {
+		result.NullFallback = search.NullFallbackDisabled
+	}
+
 	// account for the ":lower" modifier
 	if modifier == lowerModifier {
 		result.Identifier = "LOWER(" + result.Identifier + ")"

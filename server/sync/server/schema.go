@@ -15,6 +15,7 @@ type sourceColumn struct {
 	InternalType string `json:"internal_type"`
 	Type         string `json:"type"`
 	PGType       string `json:"pg_type"`
+	LogicalType  string `json:"logical_type,omitempty"`
 }
 
 type sourceSchemaTable struct {
@@ -45,7 +46,7 @@ func (s *Store) getSourceSchema(re *core.RequestEvent) error {
 		table := sourceSchemaTable{Name: name, Columns: []sourceColumn{}}
 		for _, col := range cols {
 			table.Columns = append(table.Columns, sourceColumn{
-				Name: col.Name, SQLiteType: sqliteType(col), InternalType: col.Type, Type: col.Type, PGType: col.Type,
+				Name: col.Name, SQLiteType: sqliteType(col), InternalType: col.Type, Type: col.Type, PGType: col.Type, LogicalType: col.LogicalType,
 			})
 		}
 		tables = append(tables, table)

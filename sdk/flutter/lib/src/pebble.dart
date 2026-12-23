@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -12,453 +13,295 @@ import 'package:path_provider/path_provider.dart';
 import 'auth.dart';
 import 'core.dart';
 import 'database.dart';
-import 'sync.dart';
+import 'installation_device.dart';
+import 'sync.dart' hide DatabaseCheckpointRequest, SyncSubscription;
+import 'sync.dart'
+    as sync_core
+    show DatabaseCheckpointRequest, SyncSubscription;
 import 'stream_frames.dart';
 import 'transport.dart';
 
-class Pebble {
-  static final _ownedDatabasePaths = <String>{};
+part 'pebble_runtime.dart';
+part 'pebble_worker.dart';
+part 'pebble_auth.dart';
 
+class Pebble {
   Pebble(
     this.options, {
     http.Client? httpClient,
     SessionStore? sessionStore,
     Future<Directory> Function()? databaseDirectory,
+    Future<String> Function()? deviceIdProvider,
     this.syncFormat = SyncFormat.ndjson,
     Map<String, Stream<List<int>> Function(Stream<List<int>>)> streamDecoders =
         const {},
-  }) : _http = httpClient ?? IOClient(HttpClient()..autoUncompress = false),
-       _ownsHttp = httpClient == null,
-       _directory = databaseDirectory ?? getApplicationSupportDirectory,
-       _decoders = Map.unmodifiable({'zstd': zstdStream, ...streamDecoders}) {
-    final store =
-        sessionStore ??
-        (options.persistSession
-            ? const SecureSessionStore()
-            : MemorySessionStore());
-    auth = AuthClient(Transport(options, _http), store, _installationId);
-    database = DatabaseClient._(this);
-    realtime = RealtimeClient._(this);
-    functions = FunctionsClient._(auth);
-    storage = StorageClient._(auth);
-    _authEvents = auth.events.listen((user) {
-      if (user?.principal != _principal) {
-        _principal = user?.principal;
-        _eventsStop?.cancel();
-        unawaited(_serialize(_replaceDatabase).catchError((Object _) {}));
-      }
-      _startEvents();
-    });
+  }) : _host = _WorkerHost(
+         options,
+         syncFormat,
+         sessionStore ??
+             (options.persistSession
+                 ? const SecureSessionStore()
+                 : MemorySessionStore()),
+         databaseDirectory ?? getApplicationSupportDirectory,
+         deviceIdProvider ?? platformDeviceId,
+         httpClient,
+         Map.unmodifiable(streamDecoders),
+       ) {
+    auth = AuthClient._remote(_host);
+    database = DatabaseClient._(_host);
+    realtime = RealtimeClient._(_host);
+    functions = FunctionsClient._(_host);
+    storage = StorageClient._(_host);
   }
 
   final PebbleOptions options;
   final SyncFormat syncFormat;
-  final http.Client _http;
-  final bool _ownsHttp;
-  final Future<Directory> Function() _directory;
-  final Map<String, Stream<List<int>> Function(Stream<List<int>>)> _decoders;
+  final _WorkerHost _host;
   late final AuthClient auth;
   late final DatabaseClient database;
   late final RealtimeClient realtime;
   late final FunctionsClient functions;
   late final StorageClient storage;
-  late final StreamSubscription<PebbleUser?> _authEvents;
-  final _syncState = StateStream<SyncCoordinator?>(null);
 
-  Future<void> _operations = Future.value();
-  Future<String>? _deviceId;
-  String? _principal;
-  String? _openedPrincipal;
-  SyncCoordinator? _sync;
-  RandomAccessFile? _databaseLock;
-  String? _databasePath;
-  Cancellation? _eventsStop;
-  bool _foreground = false;
-  bool _closed = false;
-  Future<void>? _closing;
+  static final _enabled = (_PebbleRuntime runtime, Null _) =>
+      runtime.syncEnabled();
+  static final _setEnabled = (_PebbleRuntime runtime, bool enabled) =>
+      runtime.setSyncEnabled(enabled);
+  static final _subscribe = (
+    _PebbleRuntime runtime,
+    StreamSelection selection,
+  ) => runtime.createSubscription(selection);
 
-  Future<T> _serialize<T>(Future<T> Function() call) {
-    final next = _operations.then((_) => call());
-    _operations = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return next;
+  Future<bool> syncEnabled() =>
+      _host.call(_Operation(_enabled, null, accountBound: true));
+  Future<void> setSyncEnabled(bool enabled) =>
+      _host.call(_Operation(_setEnabled, enabled, accountBound: true));
+
+  Future<SyncSubscription> subscribe(StreamSelection selection) async {
+    final (token, id) = await _host.call<(int, int)>(
+      _Operation(_subscribe, selection, accountBound: true),
+    );
+    return SyncSubscription._(_host, token, id, selection);
   }
-
-  Future<Directory> _root() async =>
-      Directory(path.join((await _directory()).path, 'PebbleFlutter'))
-          .create(recursive: true);
-
-  Future<String> _installationId() => _deviceId ??= () async {
-    final file = File(path.join((await _root()).path, 'installation'));
-    if (await file.exists()) {
-      final value = await file.readAsString();
-      if (installationIdPattern.hasMatch(value)) return value;
-    }
-    final id = newInstallationId();
-    final temporary = File('${file.path}.$id.tmp');
-    await temporary.writeAsString(id, flush: true);
-    await temporary.rename(file.path);
-    return id;
-  }();
-
-  Future<void> _replaceDatabase() async {
-    final principal = _closed ? null : auth.currentUser?.principal;
-    if (_openedPrincipal == principal) return;
-    final previous = _sync;
-    _sync = null;
-    _syncState.set(null);
-    _openedPrincipal = null;
-    if (previous != null) {
-      try {
-        try {
-          await previous.close();
-        } finally {
-          await previous.db.close();
-        }
-      } finally {
-        try {
-          await _databaseLock?.close();
-        } finally {
-          _ownedDatabasePaths.remove(_databasePath);
-          _databasePath = null;
-        }
-        _databaseLock = null;
-      }
-    }
-    if (principal == null || _closed) return;
-    final key = sha256.convert(utf8.encode('${options.namespace}|$principal'));
-    final root = await _root();
-    final directory = await Directory(path.join(root.path, key.toString()))
-        .create(recursive: true);
-    final owner = await directory.resolveSymbolicLinks();
-    if (!_ownedDatabasePaths.add(owner)) {
-      throw const PebbleException(
-        'DATABASE_BUSY',
-        'Another Pebble client owns this database',
-      );
-    }
-    RandomAccessFile? lock;
-    AccountDatabase? opened;
-    try {
-      lock = await File(path.join(owner, 'owner.lock'))
-          .open(mode: FileMode.append);
-      await lock.lock(FileLock.exclusive);
-      final db = opened = await AccountDatabase.open(
-        path.join(owner, 'v1.sqlite'),
-        principal,
-      );
-      if (_closed || principal != auth.currentUser?.principal) {
-        return;
-      }
-      final coordinator = SyncCoordinator(
-        db,
-        auth,
-        options,
-        principal,
-        syncFormat,
-        _decoders,
-      );
-      await coordinator.refreshStatus();
-      final enabled = await db.command<bool>('syncEnabled');
-      if (_closed || principal != auth.currentUser?.principal) {
-        await coordinator.close();
-        return;
-      }
-      _databaseLock = lock;
-      _databasePath = owner;
-      _openedPrincipal = principal;
-      _sync = coordinator;
-      _syncState.set(coordinator);
-      if (_foreground && enabled) coordinator.start();
-    } finally {
-      if (_databasePath != owner) {
-        try {
-          await opened?.close();
-        } finally {
-          try {
-            await lock?.close();
-          } finally {
-            _ownedDatabasePaths.remove(owner);
-          }
-        }
-      }
-    }
-  }
-
-  Future<SyncCoordinator> _account() => _serialize(() async {
-    if (_closed) throw StateError('Pebble is closed');
-    await _replaceDatabase();
-    return _sync ??
-        (throw const PebbleException(
-          'AUTH_REQUIRED',
-          'Sign in before opening the local database',
-        ));
-  });
-
-  void _startEvents() {
-    if (!_foreground || _closed || auth.currentUser == null) return;
-    if (_eventsStop case final Cancellation running when !running.cancelled)
-      return;
-    final stop = Cancellation();
-    _eventsStop = stop;
-    final principal = auth.currentUser?.principal;
-    unawaited(() async {
-      while (!stop.cancelled && principal == auth.currentUser?.principal) {
-        try {
-          await auth.receiveEvents(stop);
-        } on Exception {
-          if (stop.cancelled || principal != auth.currentUser?.principal) break;
-        }
-        await delayUntilCancelled(const Duration(seconds: 2), stop);
-      }
-    }());
-  }
-
-  Future<bool> syncEnabled() async =>
-      (await _account()).db.command<bool>('syncEnabled');
-
-  Future<void> setSyncEnabled(bool enabled) => _serialize(() async {
-    await _replaceDatabase();
-    final sync =
-        _sync ??
-        (throw const PebbleException(
-          'AUTH_REQUIRED',
-          'Sign in before enabling sync',
-        ));
-    await sync.db.command<void>('setSyncEnabled', enabled);
-    if (!enabled) {
-      await sync.stop();
-    } else if (_foreground) {
-      sync.start();
-    }
-    await sync.refreshStatus();
-  });
-
-  Future<SyncSubscription> subscribe(StreamSelection selection) async =>
-      (await _account()).subscribe(selection);
 
   /// Releases this client while retaining its session and local database.
-  /// Use [discardPendingOAuth] when switching away from a server.
   Future<void> close({bool discardPendingOAuth = false}) =>
-      _closing ??= _close(discardPendingOAuth);
-
-  Future<void> _close(bool discardPendingOAuth) async {
-    _closed = true;
-    _eventsStop?.cancel();
-    try {
-      await Future.wait([
-        auth.close(discardPendingOAuth: discardPendingOAuth),
-        _authEvents.cancel(),
-        _serialize(_replaceDatabase),
-      ]);
-    } finally {
-      if (_ownsHttp) _http.close();
-      await _syncState.close();
-    }
-  }
+      _host.close(discardPendingOAuth);
 }
 
 class RealtimeClient {
-  RealtimeClient._(this._pebble);
-  final Pebble _pebble;
+  RealtimeClient._(this._host);
+  final _WorkerHost _host;
 
-  Future<void> start() => _pebble._serialize(() async {
-    if (_pebble._closed) throw StateError('Pebble is closed');
-    _pebble._foreground = true;
-    await _pebble._replaceDatabase();
-    _pebble._startEvents();
-    if (_pebble._sync case final SyncCoordinator sync) {
-      if (await sync.db.command<bool>('syncEnabled')) sync.start();
-    }
-  });
+  static final _start = (_PebbleRuntime runtime, Null _) =>
+      runtime.realtime.start();
+  static final _stop = (_PebbleRuntime runtime, Null _) =>
+      runtime.realtime.stop();
 
-  Future<void> stop() => _pebble._serialize(() async {
-    _pebble._foreground = false;
-    _pebble._eventsStop?.cancel();
-    await _pebble._sync?.stop();
-  });
+  Future<void> start() => _host.call(_Operation(_start, null));
+  Future<void> stop() => _host.call(_Operation(_stop, null));
+}
+
+class SyncSubscription {
+  SyncSubscription._(this._host, this._token, this.id, this.selection) {
+    _host
+        .watch<(SubscriptionState, String?)>(_Operation(_events, _token))
+        .listen(
+          (value) {
+            error = value.$2;
+            _state.set(value.$1);
+          },
+          onError: (Object cause) {
+            error = cause.toString();
+            _state.set(SubscriptionState.failed);
+          },
+          onDone: () {
+            _state.set(SubscriptionState.unsubscribed);
+            unawaited(_state.close());
+          },
+        );
+  }
+
+  final _WorkerHost _host;
+  final int _token;
+  final int id;
+  final StreamSelection selection;
+  final _state = StateStream(SubscriptionState.connecting);
+  String? error;
+
+  static final _events = (_PebbleRuntime runtime, int token) =>
+      runtime.subscriptionEvents(token);
+  static final _rows = (_PebbleRuntime runtime, (int, String) input) =>
+      runtime.subscriptionRows(input.$1, input.$2);
+  static final _release = (_PebbleRuntime runtime, (int, bool) input) =>
+      runtime.releaseSubscription(input.$1, input.$2);
+
+  SubscriptionState get state => _state.value;
+  Stream<SubscriptionState> get events => _state.stream;
+  Future<List<DatabaseRow>> rows(String name) =>
+      _host.call(_Operation(_rows, (_token, name)));
+  Future<void> unsubscribe() =>
+      _host.call(_Operation(_release, (_token, false)));
+  Future<void> unsubscribeAll() =>
+      _host.call(_Operation(_release, (_token, true)));
+}
+
+class DatabaseCheckpointRequest {
+  DatabaseCheckpointRequest._(this._host, this._epoch, this.id);
+  final _WorkerHost _host;
+  final int _epoch;
+  final int id;
+
+  static final _wait = (_PebbleRuntime runtime, (int, int, Duration) input) =>
+      runtime.database.waitForCheckpoint(input.$1, input.$2, input.$3);
+
+  Future<void> waitForSync({Duration timeout = const Duration(seconds: 60)}) =>
+      _host.call(_Operation(_wait, (_epoch, id, timeout), accountBound: true));
 }
 
 class DatabaseClient {
-  DatabaseClient._(this._pebble);
-  final Pebble _pebble;
+  DatabaseClient._(this._host);
+  final _WorkerHost _host;
 
-  Future<AccountDatabase> get _db async => (await _pebble._account()).db;
+  static final _replaceSchema = (_PebbleRuntime runtime, Json schema) =>
+      runtime.database.replaceSchema(schema);
+  static final _replaceRaw = (_PebbleRuntime runtime, List<Json> tables) =>
+      runtime.database.replaceRawTables(tables);
+  static final _triggers = (_PebbleRuntime runtime, String table) =>
+      runtime.database.createRawTableCRUDTriggers(table);
+  static final _write = (
+    _PebbleRuntime runtime,
+    List<DatabaseSql> statements,
+  ) => runtime.database.writeTransaction(statements);
+  static final _execute = (
+    _PebbleRuntime runtime,
+    List<DatabaseMutation> changes,
+  ) => runtime.database.executeBatch(changes);
+  static final _query = (_PebbleRuntime runtime, DatabaseSql statement) =>
+      runtime.database.query(statement);
+  static final _read = (_PebbleRuntime runtime, List<DatabaseSql> statements) =>
+      runtime.database.read(statements);
+  static final _observe = (
+    _PebbleRuntime runtime,
+    List<DatabaseSql> statements,
+  ) => runtime.database.observe(statements);
+  static final _status = (_PebbleRuntime runtime, Null _) =>
+      runtime.database.syncStatuses();
+  static final _failures = (_PebbleRuntime runtime, Null _) =>
+      runtime.database.syncFailures();
+  static final _diagnostics = (_PebbleRuntime runtime, Null _) =>
+      runtime.database.diagnostics();
+  static final _progress = (_PebbleRuntime runtime, Null _) =>
+      runtime.database.syncDownloadProgress();
+  static final _streams = (_PebbleRuntime runtime, Null _) =>
+      runtime.database.syncStreams();
+  static final _priorities = (_PebbleRuntime runtime, Null _) =>
+      runtime.database.syncPriorities();
+  static final _wake = (_PebbleRuntime runtime, Null _) =>
+      runtime.database.syncInBackground();
+  static final _checkpoint = (_PebbleRuntime runtime, Null _) =>
+      runtime.database.requestCheckpoint();
+  static final _sync = (_PebbleRuntime runtime, Duration timeout) =>
+      runtime.database.synchronize(timeout: timeout);
+  static final _resync = (_PebbleRuntime runtime, (bool, bool) input) => runtime
+      .database
+      .triggerResync(clearProgress: input.$1, redownload: input.$2);
+  static final _clear = (_PebbleRuntime runtime, (bool, bool, bool) input) =>
+      runtime.database.clearCache(
+        clearLocal: input.$1,
+        soft: input.$2,
+        discardPending: input.$3,
+      );
 
-  Future<void> replaceSchema(Json schema) async =>
-      (await _db).command<void>('schema', schema);
-  Future<void> replaceRawTables(List<Json> tables) async =>
-      (await _db).command<void>('raw', tables);
-  Future<void> createRawTableCRUDTriggers(String table) async =>
-      (await _db).command<void>('rawTriggers', table);
-  Future<int> writeTransaction(List<DatabaseSql> queries) async =>
-      (await _db).command<int>('write', queries);
+  Future<void> replaceSchema(Json schema) =>
+      _host.call(_Operation(_replaceSchema, schema, accountBound: true));
+  Future<void> replaceRawTables(List<Json> tables) =>
+      _host.call(_Operation(_replaceRaw, tables, accountBound: true));
+  Future<void> createRawTableCRUDTriggers(String table) =>
+      _host.call(_Operation(_triggers, table, accountBound: true));
+  Future<int> writeTransaction(List<DatabaseSql> queries) =>
+      _host.call(_Operation(_write, queries, accountBound: true));
   Future<String> execute(DatabaseMutation mutation) async =>
       (await executeBatch([mutation])).single;
-  Future<List<String>> executeBatch(List<DatabaseMutation> mutations) async =>
-      (await _db).command<List<String>>('mutate', mutations);
-  Future<List<DatabaseRow>> query(DatabaseSql input) async =>
-      (await _db).query(input);
-  Future<List<List<DatabaseRow>>> read(List<DatabaseSql> input) async =>
-      (await _db).read(input);
+  Future<List<String>> executeBatch(List<DatabaseMutation> mutations) =>
+      _host.call(_Operation(_execute, mutations, accountBound: true));
+  Future<List<DatabaseRow>> query(DatabaseSql input) =>
+      _host.call(_Operation(_query, input, accountBound: true));
+  Future<List<List<DatabaseRow>>> read(List<DatabaseSql> input) =>
+      _host.call(_Operation(_read, input, accountBound: true));
   Future<List<DatabaseRow>> rows(String table) =>
       query(DatabaseSql('SELECT * FROM "${table.replaceAll('"', '""')}"'));
-  Stream<List<DatabaseRow>> watch(DatabaseSql input) async* {
-    yield* (await _db).watch(input);
+  Stream<List<DatabaseRow>> watch(DatabaseSql input) =>
+      observe([input]).map((rows) => rows.single);
+  Stream<List<List<DatabaseRow>>> observe(List<DatabaseSql> input) =>
+      _host.watch(_Operation(_observe, input, accountBound: true));
+  Stream<DatabaseSyncStatus> syncStatuses() =>
+      _host.watch(_Operation(_status, null));
+  Future<List<Json>> syncFailures() =>
+      _host.call(_Operation(_failures, null, accountBound: true));
+  Future<Json> diagnostics() =>
+      _host.call(_Operation(_diagnostics, null, accountBound: true));
+  Future<List<Json>> syncDownloadProgress() =>
+      _host.call(_Operation(_progress, null, accountBound: true));
+  Future<List<Json>> syncStreams() =>
+      _host.call(_Operation(_streams, null, accountBound: true));
+  Future<List<Json>> syncPriorities() =>
+      _host.call(_Operation(_priorities, null, accountBound: true));
+  Future<void> syncInBackground() =>
+      _host.call(_Operation(_wake, null, accountBound: true));
+  Future<DatabaseCheckpointRequest> requestCheckpoint() async {
+    final (epoch, id) = await _host.call<(int, int)>(
+      _Operation(_checkpoint, null, accountBound: true),
+    );
+    return DatabaseCheckpointRequest._(_host, epoch, id);
   }
 
-  Stream<List<List<DatabaseRow>>> observe(List<DatabaseSql> input) async* {
-    yield* (await _db).observe(input);
-  }
-
-  Stream<DatabaseSyncStatus> syncStatuses() => Stream.multi((listener) {
-    StreamSubscription<DatabaseSyncStatus>? account;
-    int generation = 0;
-    final coordinator = _pebble._syncState.stream.listen((current) {
-      final active = ++generation;
-      unawaited(account?.cancel());
-      if (current == null) {
-        listener.addSync(
-          const DatabaseSyncStatus(
-            {},
-            connected: false,
-            connecting: false,
-            uploading: false,
-          ),
-        );
-      } else {
-        account = current.statuses.listen((event) {
-          if (active == generation) listener.add(event);
-        }, onError: listener.addError);
-      }
-    }, onDone: listener.close);
-    listener.onCancel = () async {
-      await coordinator.cancel();
-      await account?.cancel();
-    };
-  });
-  Future<List<Json>> syncFailures() async =>
-      (await _db).command<List<Json>>('failures');
-
-  /// Summary suitable for diagnostics without account IDs or business values.
-  Future<Json> diagnostics() async {
-    final sync = await _pebble._account();
-    final data = await sync.db.command<Json>('status');
-    final state = sync.currentStatus;
-    return Map.unmodifiable({
-      'environment': _pebble.options.environment.name,
-      'enabled': data['enabled'],
-      'connected': state.connected,
-      'queued': data['queued'],
-      'failed': data['failed'],
-      'applied_checkpoint': data['applied'],
-      'download_error': state.downloadError,
-      'upload_error': state.uploadError,
-    });
-  }
-
-  Future<List<Json>> syncDownloadProgress() async =>
-      ((await (await _db).command<Json>('status'))['progress'] as List)
-          .cast<Json>();
-  Future<List<Json>> syncStreams() async =>
-      ((await (await _db).command<Json>('status'))['subscriptions'] as List)
-          .cast<Json>();
-  Future<List<Json>> syncPriorities() async {
-    final byPriority = <int, Json>{};
-    for (final bucket in await syncDownloadProgress()) {
-      final priority = bucket['priority'] as int;
-      final previous = byPriority.putIfAbsent(
-        priority,
-        () => {'priority': priority, 'downloaded': 0, 'total': 0},
-      );
-      previous['downloaded'] =
-          (previous['downloaded'] as int) + (bucket['downloaded'] as int);
-      previous['total'] = (previous['total'] as int) + (bucket['total'] as int);
-    }
-    return byPriority.values.toList();
-  }
-
-  Future<void> syncInBackground() async => (await _pebble._account()).wake();
-  Future<DatabaseCheckpointRequest> requestCheckpoint() async =>
-      (await _pebble._account()).requestCheckpoint();
   Future<DatabaseSyncSummary> synchronize({
     Duration timeout = const Duration(seconds: 60),
-  }) async => (await _pebble._account()).synchronize(timeout: timeout);
+  }) => _host.call(_Operation(_sync, timeout, accountBound: true));
   Future<void> triggerResync({
     bool clearProgress = false,
     bool redownload = false,
-  }) =>
-      _maintenance('resync', (clearProgress, redownload), requireEnabled: true);
+  }) => _host.call(
+    _Operation(_resync, (clearProgress, redownload), accountBound: true),
+  );
   Future<void> clearCache({
     bool clearLocal = true,
     bool soft = false,
     bool discardPending = false,
-  }) => _maintenance('clear', (clearLocal, soft, discardPending));
-
-  Future<void> _maintenance(
-    String command,
-    Object params, {
-    bool requireEnabled = false,
-  }) => _pebble._serialize(() async {
-    await _pebble._replaceDatabase();
-    final coordinator =
-        _pebble._sync ??
-        (throw const PebbleException(
-          'AUTH_REQUIRED',
-          'Sign in before changing the cache',
-        ));
-    final enabled = await coordinator.db.command<bool>('syncEnabled');
-    if (requireEnabled && !enabled) {
-      throw const PebbleException('SYNC_PAUSED', 'Pebble sync is paused');
-    }
-    await coordinator.stop();
-    try {
-      await coordinator.db.command<void>(command, params);
-      if (command == 'clear') await coordinator.closeSubscriptions();
-    } finally {
-      if (enabled && _pebble._foreground) coordinator.start();
-    }
-  });
+  }) => _host.call(
+    _Operation(_clear, (clearLocal, soft, discardPending), accountBound: true),
+  );
 }
 
 class FunctionsClient {
-  FunctionsClient._(this._auth);
-  final AuthClient _auth;
+  FunctionsClient._(this._host);
+  final _WorkerHost _host;
 
-  Future<List<Json>> list() async =>
-      (decodeObject(await _auth.send('GET', 'api/cloud/v1/methods'))['methods']
-              as List)
-          .map(object)
-          .toList(growable: false);
+  static final _list = (_PebbleRuntime runtime, Null _) =>
+      runtime.functions.list();
+  static final _invoke = (_PebbleRuntime runtime, (String, Object?) input) =>
+      runtime.functions.invoke(input.$1, input: input.$2);
 
+  Future<List<Json>> list() =>
+      _host.call(_Operation(_list, null, accountBound: true));
   Future<Object?> invoke(
     String name, {
     Object? input = const <String, Object?>{},
-  }) async => decodeObject(
-    await _auth.send(
-      'POST',
-      'api/cloud/v1/call',
-      body: {'name': name, 'input': input},
-    ),
-  )['result'];
+  }) => _host.call(_Operation(_invoke, (name, input), accountBound: true));
 }
 
 class StorageClient {
-  StorageClient._(this._auth);
-  final AuthClient _auth;
+  StorageClient._(this._host);
+  final _WorkerHost _host;
 
-  Future<PebbleUser> uploadAvatar(Uint8List jpeg) {
-    if (jpeg.length > 1 << 20 ||
-        jpeg.length < 4 ||
-        jpeg[0] != 0xff ||
-        jpeg[1] != 0xd8) {
-      throw const PebbleException(
-        'INVALID_AVATAR',
-        'Use a JPEG of at most 1 MiB',
-      );
-    }
-    return _auth.updateProfile(avatarJpeg: jpeg);
-  }
+  static final _upload = (_PebbleRuntime runtime, Uint8List jpeg) =>
+      runtime.storage.uploadAvatar(jpeg);
+  static final _download = (_PebbleRuntime runtime, Null _) =>
+      runtime.storage.downloadAvatar();
 
+  Future<PebbleUser> uploadAvatar(Uint8List jpeg) =>
+      _host.call(_Operation(_upload, jpeg, accountBound: true));
   Future<Uint8List> downloadAvatar() =>
-      _auth.send('GET', 'api/auth/v1/me/avatar');
+      _host.call(_Operation(_download, null, accountBound: true));
 }

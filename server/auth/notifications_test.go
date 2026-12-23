@@ -17,6 +17,15 @@ import (
 
 func adminCall(t *testing.T, s *Service, h http.Handler, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
+	method := http.MethodGet
+	if body != nil {
+		method = http.MethodPost
+	}
+	return adminRequest(t, s, h, method, path, body)
+}
+
+func adminRequest(t *testing.T, s *Service, h http.Handler, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
 	col, err := s.App.FindCollectionByNameOrId("_superusers")
 	if err != nil {
 		t.Fatal(err)
@@ -35,10 +44,6 @@ func adminCall(t *testing.T, s *Service, h http.Handler, path string, body any) 
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(body)
-	method := "POST"
-	if body == nil {
-		method = "GET"
-	}
 	req := httptest.NewRequest(method, "https://sync.example/api/auth/v1/admin/"+path, strings.NewReader(string(raw)))
 	req.Header.Set("Authorization", token)
 	req.Header.Set("Content-Type", "application/json")

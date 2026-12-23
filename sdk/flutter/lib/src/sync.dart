@@ -134,7 +134,7 @@ class SyncCoordinator {
   }
 
   final AccountDatabase db;
-  final AuthClient _auth;
+  final AuthEngine _auth;
   final PebbleOptions _options;
   final String principal;
 
@@ -160,6 +160,8 @@ class SyncCoordinator {
     ),
   );
   final _handles = <SyncSubscription>{};
+  final _waits = <Cancellation>{};
+  final _fences = <Cancellation, (int, int)>{};
   late final StreamSubscription<void> _commits;
   Cancellation? _running;
   Cancellation? _connection;
@@ -222,6 +224,9 @@ class SyncCoordinator {
   Future<void> stop() async {
     _running?.cancel();
     _connection?.cancel();
+    for (final wait in _waits) {
+      wait.cancel();
+    }
     await _jobs;
     _jobs = null;
     _running = null;
@@ -297,14 +302,88 @@ class SyncCoordinator {
   Future<DatabaseSyncSummary> synchronize({
     Duration timeout = const Duration(seconds: 60),
   }) async {
-    final before = await db.command<Json>('status');
-    final request = await requestCheckpoint();
-    await request.waitForSync(timeout: timeout);
-    final after = await db.command<Json>('status');
-    return DatabaseSyncSummary(
-      (after['upserts'] as int) - (before['upserts'] as int),
-      (after['deletes'] as int) - (before['deletes'] as int),
-    );
+    await _requireEnabled();
+    final running = _running;
+    if (running == null || running.cancelled) {
+      throw const PebbleException(
+        'SYNC_STOPPED',
+        'Start Pebble realtime before synchronizing',
+      );
+    }
+    final wait = Cancellation();
+    _waits.add(wait);
+    final timer = Timer(timeout, wait.cancel);
+    try {
+      final before = await db.command<Json>('status');
+      final first = before['first_pending'] as int?;
+      final last = (before['last_pending'] as int?) ?? 0;
+      if (last != 0) {
+        _wake();
+        await _waitUntil(wait, (state) {
+          final queued = state['first_queued'] as int?;
+          return queued == null || queued > last;
+        });
+      }
+      final checkpoint = await Future.any<int>([
+        _requestCheckpoint(stop: wait),
+        wait.signal.then<int>((_) {
+          throw const PebbleException('CANCELLED', 'Operation cancelled');
+        }),
+      ]);
+      _fences[wait] = (checkpoint, last);
+      _connection?.cancel();
+      await _waitUntil(
+        wait,
+        (state) => (state['applied'] as int? ?? 0) >= checkpoint,
+      );
+      if (first != null) {
+        final failure = await db.command<Json?>('firstFailure', (first, last));
+        if (failure != null) {
+          final error = object(failure['error']);
+          throw PebbleException(
+            'SYNC_WRITE_REJECTED',
+            error['message'] as String? ?? 'Pebble rejected a local write',
+            details: failure,
+          );
+        }
+      }
+      final after = await db.command<Json>('status');
+      return DatabaseSyncSummary(
+        (after['upserts'] as int) - (before['upserts'] as int),
+        (after['deletes'] as int) - (before['deletes'] as int),
+      );
+    } on PebbleException catch (error) {
+      if (!wait.cancelled || error.code != 'CANCELLED') rethrow;
+      await _requireEnabled();
+      if (running.cancelled) {
+        throw const PebbleException('SYNC_STOPPED', 'Pebble sync stopped');
+      }
+      throw TimeoutException('Waiting for Pebble synchronization', timeout);
+    } finally {
+      timer.cancel();
+      _waits.remove(wait);
+      _fences.remove(wait);
+      wait.cancel();
+    }
+  }
+
+  Future<void> _waitUntil(Cancellation wait, bool Function(Json) ready) async {
+    var changed = Completer<void>();
+    final subscription = statuses.listen((_) {
+      if (!changed.isCompleted) changed.complete();
+    });
+    try {
+      while (true) {
+        wait.check();
+        changed = Completer<void>();
+        final current = await db.command<Json>('status');
+        wait.check();
+        if (current['enabled'] == true && ready(current)) return;
+        await Future.any([changed.future, wait.signal]);
+      }
+    } finally {
+      await subscription.cancel();
+    }
   }
 
   Future<int> _requestCheckpoint({
@@ -545,15 +624,26 @@ class SyncCoordinator {
             );
           }
           await db.command<void>('accept', payload);
+          // Let queued client operations run between downloaded pages.
+          await Future<void>.delayed(Duration.zero);
         case 'publish_priority' || 'publish':
           if (target == null || target['revision'] != payload['revision']) {
             throw const FormatException(
               'Sync publication does not match the target revision',
             );
           }
+          final accepted = int.tryParse(
+            (payload['accepted_write'] ?? target['accepted_write'])
+                    as String? ??
+                '',
+          );
+          final cutoffs = _fences.values
+              .where((fence) => accepted != null && fence.$1 <= accepted)
+              .map((fence) => fence.$2);
           final result = await db.command<Json>('publish', {
             ...target,
             ...payload,
+            'local_write_cutoff': cutoffs.isEmpty ? null : cutoffs.reduce(max),
             'partitions': partitions.values.toList(),
           });
           if (result['published'] == true) {

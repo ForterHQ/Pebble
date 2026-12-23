@@ -385,6 +385,18 @@ func (c *filterCompiler) failure(path, field string, cause error) error {
 }
 
 func filterExpression(op string, field core.Field, column string, input any, index int) (dbx.Expression, error) {
+	if enum, ok := field.(*core.SelectField); ok {
+		if enum.IsMultiple() {
+			return enumMembership(op, enum, column, input, index)
+		}
+		if op == "containsText" || op == "has" || op == "hasAny" || op == "hasAll" {
+			return nil, invalid("单选枚举应按编码比较")
+		}
+	}
+	if op == "has" || op == "hasAny" || op == "hasAll" {
+		return nil, invalid("has、hasAny 和 hasAll 需要多选枚举字段")
+	}
+
 	if op == "is" {
 		if input != nil {
 			return nil, invalid("is 只接受 null")
@@ -436,7 +448,48 @@ func filterExpression(op string, field core.Field, column string, input any, ind
 	return dbx.NewExp(quotedColumn+" "+operator+" "+placeholder, dbx.Params{param: value}), nil
 }
 
+func enumMembership(op string, field *core.SelectField, column string, input any, index int) (dbx.Expression, error) {
+	var items []any
+	switch op {
+	case "has":
+		items = []any{input}
+	case "hasAny", "hasAll":
+		items, _ = input.([]any)
+		if len(items) == 0 || len(items) > maxPage {
+			return nil, invalid("枚举筛选需要 1 至 100 个编码")
+		}
+	default:
+		return nil, invalid("多选枚举使用 has、hasAny 或 hasAll 筛选")
+	}
+	params := dbx.Params{}
+	values := make([]string, 0, len(items))
+	seen := make(map[any]bool, len(items))
+	for i, item := range items {
+		code, err := field.NormalizeCode(item)
+		if err != nil {
+			return nil, invalid(fmt.Sprintf("枚举筛选值 [%d]：%v", i, err))
+		}
+		if seen[code] {
+			continue
+		}
+		seen[code] = true
+		key := fmt.Sprintf("cloud_filter_%d_%d", index, i)
+		params[key] = code
+		values = append(values, "{:"+key+"}")
+	}
+	condition := "FROM json_each([[" + column + "]]) WHERE value IN (" + strings.Join(values, ",") + ")"
+	if op == "hasAll" {
+		return dbx.NewExp(fmt.Sprintf("(SELECT COUNT(DISTINCT value) %s) = %d", condition, len(values)), params), nil
+	}
+	return dbx.NewExp("EXISTS (SELECT 1 "+condition+")", params), nil
+}
+
 func filterValue(field core.Field, value any) (any, bool) {
+	if enum, ok := field.(*core.SelectField); ok && value != nil {
+		code, err := enum.NormalizeCode(value)
+		return code, err == nil
+	}
+
 	switch value := value.(type) {
 	case nil:
 		return nil, true
@@ -459,8 +512,6 @@ func textFilterField(field core.Field) bool {
 	switch field.Type() {
 	case core.FieldTypeText, core.FieldTypeEditor, core.FieldTypeEmail, core.FieldTypeURL:
 		return true
-	case core.FieldTypeSelect:
-		return !field.(core.MultiValuer).IsMultiple()
 	default:
 		return false
 	}

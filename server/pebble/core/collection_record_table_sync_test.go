@@ -155,7 +155,7 @@ func TestSingleVsMultipleValuesNormalization(t *testing.T) {
 	// will be applied for already inserted data
 	collection.Fields.Add(&core.SelectField{
 		Name:      "new_multiple",
-		Values:    []string{"a", "b", "c"},
+		ValueType: core.SelectTypeText, Options: []core.SelectOption{{Code: "a"}, {Code: "b"}, {Code: "c"}},
 		MaxSelect: 3,
 	})
 
@@ -181,7 +181,7 @@ func TestSingleVsMultipleValuesNormalization(t *testing.T) {
 
 	tableInfoExpectations := map[string]string{
 		"select_one":   `'[]'`,
-		"select_many":  `''`,
+		"select_many":  "NULL",
 		"file_one":     `'[]'`,
 		"file_many":    `''`,
 		"rel_one":      `'[]'`,
@@ -210,13 +210,13 @@ func TestSingleVsMultipleValuesNormalization(t *testing.T) {
 	// check whether the values were normalized
 	// ---------------------------------------------------------------
 	type fieldsExpectation struct {
-		SelectOne   string `db:"select_one"`
-		SelectMany  string `db:"select_many"`
-		FileOne     string `db:"file_one"`
-		FileMany    string `db:"file_many"`
-		RelOne      string `db:"rel_one"`
-		RelMany     string `db:"rel_many"`
-		NewMultiple string `db:"new_multiple"`
+		SelectOne   string  `db:"select_one"`
+		SelectMany  *string `db:"select_many"`
+		FileOne     string  `db:"file_one"`
+		FileMany    string  `db:"file_many"`
+		RelOne      string  `db:"rel_one"`
+		RelMany     string  `db:"rel_many"`
+		NewMultiple string  `db:"new_multiple"`
 	}
 
 	fieldsScenarios := []struct {
@@ -227,7 +227,6 @@ func TestSingleVsMultipleValuesNormalization(t *testing.T) {
 			"imy661ixudk5izi",
 			fieldsExpectation{
 				SelectOne:   `[]`,
-				SelectMany:  ``,
 				FileOne:     `[]`,
 				FileMany:    ``,
 				RelOne:      `[]`,
@@ -238,8 +237,7 @@ func TestSingleVsMultipleValuesNormalization(t *testing.T) {
 		{
 			"al1h9ijdeojtsjy",
 			fieldsExpectation{
-				SelectOne:   `["optionB"]`,
-				SelectMany:  `optionB`,
+				SelectOne:   `[]`,
 				FileOne:     `["300_Jsjq7RdBgA.png"]`,
 				FileMany:    ``,
 				RelOne:      `["84nmscqy84lsi1t"]`,
@@ -250,8 +248,7 @@ func TestSingleVsMultipleValuesNormalization(t *testing.T) {
 		{
 			"84nmscqy84lsi1t",
 			fieldsExpectation{
-				SelectOne:   `["optionB"]`,
-				SelectMany:  `optionC`,
+				SelectOne:   `[]`,
 				FileOne:     `["test_d61b33QdDU.txt"]`,
 				FileMany:    `test_tC1Yc87DfC.txt`,
 				RelOne:      `[]`,

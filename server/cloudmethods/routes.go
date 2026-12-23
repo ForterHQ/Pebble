@@ -249,10 +249,12 @@ func testDraft(re *core.RequestEvent) error {
 
 func catalog(re *core.RequestEvent) error {
 	type fieldDescription struct {
-		Name     string `json:"name"`
-		Type     string `json:"type"`
-		Multiple bool   `json:"multiple,omitempty"`
-		Writable bool   `json:"writable,omitempty"`
+		Name      string              `json:"name"`
+		Type      string              `json:"type"`
+		Multiple  bool                `json:"multiple,omitempty"`
+		Writable  bool                `json:"writable,omitempty"`
+		ValueType string              `json:"valueType,omitempty"`
+		Options   []core.SelectOption `json:"options,omitempty"`
 	}
 	type relationDescription struct {
 		Name       string `json:"name"`
@@ -292,10 +294,14 @@ func catalog(re *core.RequestEvent) error {
 				continue
 			}
 			multi, _ := field.(core.MultiValuer)
-			description.Fields = append(description.Fields, fieldDescription{
+			item := fieldDescription{
 				Name: field.GetName(), Type: field.Type(), Multiple: multi != nil && multi.IsMultiple(),
 				Writable: availableField(field, true),
-			})
+			}
+			if enum, ok := field.(*core.SelectField); ok {
+				item.ValueType, item.Options = enum.ValueType, enum.Options
+			}
+			description.Fields = append(description.Fields, item)
 		}
 		result = append(result, description)
 		byID[table.Id] = description

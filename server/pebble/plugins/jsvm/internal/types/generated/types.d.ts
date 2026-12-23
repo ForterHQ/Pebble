@@ -11945,36 +11945,11 @@ declare namespace core {
    */
   findSetter(key: string): SetterFunc
  }
- /**
-  * SelectField defines "select" type field for storing single or
-  * multiple string values from a predefined list.
-  *
-  * Requires the Values option to be set.
-  *
-  * If MaxSelect is not set or <= 1, then the field value is expected to be a single Values element.
-  *
-  * If MaxSelect is > 1, then the field value is expected to be a subset of Values slice.
-  *
-  * The respective zero record field value is either empty string (single) or empty string slice (multiple).
-  *
-  * ---
-  *
-  * The following additional setter keys are available:
-  *
-  * ```
-  *   - "fieldName+" - append one or more values to the existing record one. For example:
-  *
-  *     record.Set("roles+", []string{"new1", "new2"}) // []string{"old1", "old2", "new1", "new2"}
-  *
-  *   - "+fieldName" - prepend one or more values to the existing record one. For example:
-  *
-  *     record.Set("+roles", []string{"new1", "new2"}) // []string{"new1", "new2", "old1", "old2"}
-  *
-  *   - "fieldName-" - subtract one or more values from the existing record one. For example:
-  *
-  *     record.Set("roles-", "old1") // []string{"old2"}
-  * ```
-  */
+ interface SelectOption {
+  code?: number | string | null
+  note?: string
+ }
+ /** Stores one enum code or a JSON array of enum codes. */
  interface SelectField {
   /**
    * Name (required) is the unique name of the field.
@@ -12004,10 +11979,9 @@ declare namespace core {
    * It is usually shown in Dashboard UI under the field input.
    */
   help: string
-  /**
-   * Values specifies the list of accepted values.
-   */
-  values: Array<string>
+  valueType: "int" | "text"
+  options: Array<SelectOption>
+  nextCode: number
   /**
    * MaxSelect specifies the max allowed selected values.
    *

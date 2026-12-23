@@ -1,3 +1,4 @@
+import { authUsersTable, formatAuthUserTime } from "./authUsersTable";
 import { matchSystemNotificationLocale } from "./browserLanguage";
 import { dataTable, inputRow, providerNames, purposeNames, selectRow, textRow, toggleRow } from "./fields";
 import { openProviderDrawer } from "./providerDrawer";
@@ -12,10 +13,10 @@ export function pageAuthentication() {
         templates: [],
         defaults: [],
         audit: [],
-        users: [],
         selected: null,
         selectedLoading: false,
         selectedError: "",
+        revealedSubjects: {},
         extraDraft: "{}",
         policy: {},
         locale: "zh-CN",
@@ -80,13 +81,12 @@ export function pageAuthentication() {
         return (data.productNames[data.templateLocale] || "") !== (data.savedProductNames[data.templateLocale] || "");
     }
     async function load() {
-        const [config, templates, defaults, settings, audit, users] = await Promise.all([
+        const [config, templates, defaults, settings, audit] = await Promise.all([
             send("config"),
             send("templates"),
             send("templates/defaults"),
             app.pb.settings.getAll(),
             send("audit"),
-            app.pb.collection("users").getList(1, 100, { sort: "-created" }),
         ]);
         if (!data.config) data.templateLocale = config.default_locale;
         data.config = config;
@@ -94,7 +94,6 @@ export function pageAuthentication() {
         data.templates = templates;
         data.defaults = defaults;
         data.audit = audit;
-        data.users = users.items;
         data.policy = { ...config.policy };
         data.locale = config.default_locale;
         data.meta = { ...settings.meta };
@@ -381,8 +380,9 @@ export function pageAuthentication() {
             data.selectedLoading = false;
         }
     }
-    function openUserDrawer(selected) {
-        const userID = selected.user.id;
+    function openUserDrawer(userID) {
+        data.selected = null;
+        data.revealedSubjects = {};
         let modal;
         const close = () => app.modals.close(modal);
         const revokeSession = async sessionID => {
@@ -399,7 +399,10 @@ export function pageAuthentication() {
                 role: "dialog",
                 ariaModal: "true",
                 ariaLabel: "用户身份与设备",
-                onafterclose: el => el.remove(),
+                onafterclose: el => {
+                    data.revealedSubjects = {};
+                    el.remove();
+                },
             },
             t.header(
                 { className: "modal-header isolated" },
@@ -433,13 +436,24 @@ export function pageAuthentication() {
                         t.section(
                             { className: "auth-user-section" },
                             t.h4(null, "用户资料"),
-                            t.p(null, `ID：${current.user.id}`),
+                            t.div(
+                                { className: "auth-account-drawer-uid" },
+                                t.span(null, `UID ${current.user.id}`),
+                                button(
+                                    "复制 UID",
+                                    () => navigator.clipboard.writeText(current.user.id),
+                                    false,
+                                    "已复制 UID",
+                                ),
+                            ),
                             t.p(
                                 null,
                                 `昵称：${current.user.name || "未设置昵称"} · ${
                                     current.user.account_type === "anonymous" ? "游客" : "正式用户"
                                 } · ${current.user.status === "active" ? "正常" : "停用"}`,
                             ),
+                            t.p(null, `创建时间 ${formatAuthUserTime(current.created)}`),
+                            t.p(null, `最近登录 ${formatAuthUserTime(current.last_login_at)}`),
                             t.label({ className: "field-label" }, "用户扩展数据（JSON 字典）"),
                             t.textarea({
                                 className: "input",
@@ -461,12 +475,6 @@ export function pageAuthentication() {
                                 await send("users/" + userID + "/extra", { extra });
                                 await refreshSelected(userID);
                             }, true),
-                            button(current.user.status === "active" ? "停用账号并撤销会话" : "启用账号", async () => {
-                                await send("users/" + userID + "/status", {
-                                    status: current.user.status === "active" ? "disabled" : "active",
-                                });
-                                await refreshSelected(userID, false);
-                            }),
                         ),
                         t.section(
                             { className: "auth-user-section" },
@@ -474,8 +482,29 @@ export function pageAuthentication() {
                             dataTable(
                                 ["登录方式", "身份标识", "验证时间", "状态"],
                                 identities.map(i => [
-                                    providerNames[i.provider],
-                                    i.subject_normalized || i.subject,
+                                    providerNames[i.provider] || i.provider,
+                                    ["email", "phone"].includes(i.provider)
+                                        ? t.div(
+                                            { className: "auth-account-drawer-identity" },
+                                            t.span(null, () => data.revealedSubjects[i.id] || i.subject),
+                                            () =>
+                                                data.revealedSubjects[i.id]
+                                                    ? null
+                                                    : button("查看完整标识", async () => {
+                                                        const result = await send(
+                                                            `users/${encodeURIComponent(userID)}/identities/${
+                                                                encodeURIComponent(i.id)
+                                                            }/subject`,
+                                                        );
+                                                        if (modal.isConnected) {
+                                                            data.revealedSubjects = {
+                                                                ...data.revealedSubjects,
+                                                                [i.id]: result.subject,
+                                                            };
+                                                        }
+                                                    }),
+                                        )
+                                        : i.subject,
                                     i.verified_at ? new Date(i.verified_at * 1000).toLocaleString() : "未验证",
                                     i.disabled_at ? "已停用" : "有效",
                                 ]),
@@ -547,29 +576,9 @@ export function pageAuthentication() {
         );
         document.body.appendChild(modal);
         app.modals.open(modal);
+        refreshSelected(userID).catch(() => {});
     }
-    function users() {
-        return t.div(
-            null,
-            dataTable(
-                ["用户 ID", "昵称", "类型", "状态", "管理"],
-                data.users.map(u => [
-                    u.id,
-                    u.name,
-                    u.account_type === "anonymous" ? "游客" : "正式用户",
-                    u.status === "active" ? "正常" : "停用",
-                    button("身份与设备", async () => {
-                        data.selected = { user: u, identities: [], devices: [], sessions: [] };
-                        data.selectedError = "";
-                        data.selectedLoading = true;
-                        data.extraDraft = JSON.stringify(u.extra || {}, null, 2);
-                        openUserDrawer(data.selected);
-                        await refreshSelected(u.id);
-                    }),
-                ]),
-            ),
-        );
-    }
+    const users = authUsersTable(openUserDrawer);
     return t.div(
         { className: "page page-authentication" },
         t.div(
@@ -584,23 +593,25 @@ export function pageAuthentication() {
                 t.p({ className: "txt-hint" }, "管理登录方式、用户、安全配置与多语言通知。"),
                 t.div(
                     { className: "auth-tabs", role: "tablist", ariaLabel: "认证服务" },
-                    ...["认证方式", "用户", "配置", "用量与审计"].map(tab =>
+                    ...["认证方式", "认证用户", "配置", "用量与审计"].map(tab =>
                         t.button({
                             type: "button",
                             role: "tab",
                             ariaSelected: () => data.tab === tab ? "true" : "false",
                             className: () => data.tab === tab ? "auth-tab active" : "auth-tab",
-                            onclick: () => data.tab = tab,
+                            onclick: () => {
+                                if (data.tab === tab) return;
+                                data.tab = tab;
+                                if (tab === "认证用户") users.load();
+                            },
                         }, tab)
                     ),
                 ),
                 () => {
+                    if (data.tab === "认证用户") return users.render();
                     if (data.loading) return t.p(null, "正在加载认证设置…");
                     if (!data.config) return button("重试", load);
                     if (data.tab === "认证方式") return methods();
-                    if (data.tab === "用户") {
-                        return users();
-                    }
                     if (data.tab === "配置") return configuration();
                     return t.div(
                         null,

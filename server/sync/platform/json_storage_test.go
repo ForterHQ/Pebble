@@ -11,7 +11,7 @@ func TestJSONStorageMigrationOnTurso(t *testing.T) {
 	app := newEnvironmentTestApp(t, "development")
 	collection := core.NewBaseCollection("json_items")
 	collection.Fields.Add(&core.JSONField{Name: "document"}, &core.GeoPointField{Name: "coordinates"},
-		&core.SelectField{Name: "tags", MaxSelect: 2, Values: []string{"a", "b"}})
+		&core.SelectField{Name: "tags", MaxSelect: 2, ValueType: core.SelectTypeText, Options: []core.SelectOption{{Code: "a"}, {Code: "b"}}})
 	collection.AddIndex("json_document", false, "document", "")
 	if err := app.Save(collection); err != nil {
 		t.Fatal(err)
@@ -86,5 +86,59 @@ func TestJSONStorageMigrationOnTurso(t *testing.T) {
 	indexes, err := app.TableIndexes(collection.Name)
 	if err != nil || indexes["json_document"] == "" {
 		t.Fatalf("migration lost index: %+v, %v", indexes, err)
+	}
+}
+
+func TestTypedEnumMigrationOnTurso(t *testing.T) {
+	app := newEnvironmentTestApp(t, "development")
+	table := core.NewBaseCollection("old_enum_items")
+	table.Fields.Add(
+		&core.TextField{Name: "title"},
+		&core.SelectField{Name: "category", ValueType: core.SelectTypeText, Required: true, Options: []core.SelectOption{{Code: "legacy"}}},
+	)
+	table.AddIndex("old_enum_category", false, "category", "")
+	if err := app.Save(table); err != nil {
+		t.Fatal(err)
+	}
+	row := core.NewRecord(table)
+	row.Set("title", "keep")
+	row.Set("category", "legacy")
+	if err := app.Save(row); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`CREATE VIEW old_enum_view AS SELECT id, category FROM old_enum_items`,
+		`UPDATE _collections SET fields=json_remove(fields,'$[2].valueType','$[2].options') WHERE name='old_enum_items'`,
+		`DELETE FROM _migrations WHERE file='1795430004_typed_enums.go'`,
+	} {
+		if _, err := app.DB().NewQuery(query).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := app.ReloadCachedCollections(); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.RunSystemMigrations(); err != nil {
+		t.Fatal(err)
+	}
+	table, err := app.FindCollectionByNameOrId(table.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enum := table.Fields.GetByName("category").(*core.SelectField)
+	if enum.Required || len(enum.Options) != 0 {
+		t.Fatalf("legacy enum was not reset: %#v", enum)
+	}
+	row, err = app.FindRecordById(table, row.Id)
+	if err != nil || row.GetRaw("category") != nil || row.GetString("title") != "keep" {
+		t.Fatalf("unexpected migrated record: %v, %v", row, err)
+	}
+	var count int
+	if err := app.DB().NewQuery(`SELECT count(*) FROM old_enum_view WHERE category IS NULL`).Row(&count); err != nil || count != 1 {
+		t.Fatalf("view is invalid: %d, %v", count, err)
+	}
+	indexes, err := app.TableIndexes(table.Name)
+	if err != nil || indexes["old_enum_category"] == "" {
+		t.Fatalf("migration lost the category index: %v, %v", indexes, err)
 	}
 }

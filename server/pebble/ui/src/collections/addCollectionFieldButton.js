@@ -17,6 +17,12 @@ window.app.components.addCollectionFieldButton = function(collection) {
             __focus: true, // see fieldSettings
         };
 
+        if (fieldType === "select") {
+            field.valueType = "int";
+            field.options = [];
+            field.maxSelect = 1;
+        }
+
         collection.fields = collection.fields || [];
 
         // if the collection has created/updated last fields,

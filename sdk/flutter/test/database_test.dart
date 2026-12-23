@@ -214,6 +214,53 @@ void main() {
     ]);
   });
 
+  test('a write checkpoint keeps local changes beyond its cutoff', () async {
+    await db.command<List<String>>('mutate', const [
+      DatabaseMutation.create('todos', id: 'a', values: {'title': 'First'}),
+    ]);
+    final upload = (await db.command<Json?>('upload'))!;
+    final first = upload['id'] as int;
+    await db.command<void>('received', (first, null));
+    await db.command<List<String>>('mutate', const [
+      DatabaseMutation.update('todos', 'a', {'title': 'Later'}),
+    ]);
+    await db.command<void>('accept', {
+      'partition': 'todos[]',
+      'cursor': '0',
+      'next_cursor': '1',
+      'operations': [
+        {
+          'change': 'PUT',
+          'sequence': '1',
+          'table': 'todos',
+          'row': 'a',
+          'source': 'a',
+          'values': '{"title":"First"}',
+          'checksum': 5,
+        },
+      ],
+    });
+    final result = await db.command<Json>('publish', {
+      'revision': '1',
+      'accepted_write': '1',
+      'local_write_cutoff': first,
+      'partitions': [
+        {
+          'partition': 'todos[]',
+          'checksum': 5,
+          'priority': 3,
+          'operation_count': 1,
+        },
+      ],
+    });
+    expect(result['published'], isTrue);
+    expect(await db.command<Json>('status'), containsPair('applied', 1));
+    expect(await db.command<Json>('status'), containsPair('queued', 1));
+    expect(await db.query(const DatabaseSql('SELECT title FROM todos')), [
+      {'title': 'Later'},
+    ]);
+  });
+
   test(
     'raw SQL captures synchronized columns and observes private fields',
     () async {

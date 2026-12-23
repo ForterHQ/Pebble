@@ -782,3 +782,52 @@ func TestCloudMethodCursorSurvivesChangesBeforeItsBoundary(t *testing.T) {
 	cursor = page("", true, "E", "D")
 	page(cursor, true, "C", "AA")
 }
+
+func TestCloudMethodTypedEnums(t *testing.T) {
+	app, handler := testApp(t, "development")
+	admin := cloudAdminToken(t, app)
+	alice := user(t, app, "users")
+	table, _, _ := cloudCollections(t, app)
+	table.Fields.Add(
+		&core.SelectField{Name: "category", ValueType: core.SelectTypeInt, Options: []core.SelectOption{{}, {}}},
+		&core.SelectField{Name: "source", ValueType: core.SelectTypeText, Options: []core.SelectOption{{Code: "001"}, {Code: "none"}}},
+		&core.SelectField{Name: "tags", ValueType: core.SelectTypeInt, MaxSelect: 2, Options: []core.SelectOption{{}, {}}},
+	)
+	if err := app.Save(table); err != nil {
+		t.Fatal(err)
+	}
+	path := cloudAdmin + "tasks.typed_enums"
+	config := cloudmethods.Config{
+		Trigger: cloudmethods.TriggerClient,
+		Source:  `function handle() { return null; }`,
+		Tables:  map[string]cloudmethods.Grant{"tasks": {Read: true, Insert: true}},
+	}
+	revision := cloudSaveDraft(t, handler, admin, path, "", config)
+	trial := map[string]any{"revision": revision, "userId": alice.Id, "input": map[string]any{}}
+	trial["source"] = `function handle(input, ctx) {
+		const tasks = ctx.db.from("tasks");
+		tasks.insert([
+			{title: "a", category: 0, source: "001", tags: [0, 1]},
+			{title: "b", category: 1, source: "none", tags: [0]}
+		]).execute();
+		return tasks.select(["category", "source", "tags"])
+			.where(f => f.and(f.eq("category", 0), f.hasAll("tags", [0, 1])))
+			.hasAny("tags", [0]).has("tags", 1).execute();
+	}`
+	cloudResponse(t, request(t, handler, "POST", path+"/test", admin, trial), 200,
+		`"rows":[{"category":0,"source":"001","tags":[0,1]}]`)
+	trial["source"] = `function handle(input, ctx) {
+		return ctx.db.from("tasks").insert({title: "bad", category: "0"}).execute();
+	}`
+	cloudResponse(t, request(t, handler, "POST", path+"/test", admin, trial), 200, "安全整数")
+
+	recordsPath := "/api/collections/tasks/records"
+	cloudResponse(t, request(t, handler, "POST", recordsPath, admin, map[string]any{
+		"title": "via Web API", "category": 0, "source": "001", "tags": []int{0, 1},
+	}), 200, `"category":0`)
+	cloudResponse(t, request(t, handler, "GET", recordsPath+"?filter=category%3D0%26%26tags%3Aeach%3F%3D1", admin, nil),
+		200, `"totalItems":1`)
+	cloudResponse(t, request(t, handler, "POST", recordsPath, admin, map[string]any{
+		"title": "wrong code type", "category": "0",
+	}), 400, "安全整数")
+}

@@ -345,8 +345,8 @@ func createUsersCollection(txApp core.App) error {
 		System:   true,
 	})
 	users.System = true
-	users.Fields.Add(&core.SelectField{Name: "account_type", Required: true, MaxSelect: 1, Values: []string{"registered", "anonymous"}, System: true})
-	users.Fields.Add(&core.SelectField{Name: "status", Required: true, MaxSelect: 1, Values: []string{"active", "disabled"}, System: true})
+	users.Fields.Add(&core.SelectField{Name: "account_type", Required: true, MaxSelect: 1, ValueType: core.SelectTypeText, Options: []core.SelectOption{{Code: "registered", Note: "正式用户"}, {Code: "anonymous", Note: "游客"}}, System: true})
+	users.Fields.Add(&core.SelectField{Name: "status", Required: true, MaxSelect: 1, ValueType: core.SelectTypeText, Options: []core.SelectOption{{Code: "active", Note: "正常"}, {Code: "disabled", Note: "停用"}}, System: true})
 
 	return txApp.Save(users)
 }

@@ -146,3 +146,13 @@ Development 和 Production 均提供 HTTP API 和持续的 NDJSON 同步流。�
 业务数据变更通过 `database.execute(...)` 写入本地 SQLite。上线后，Go 客户端按序上传事务。服务端应用集合的 Create/Update/Delete 权限，通过后写入 Turso。客户端在收取覆盖该写入的检查点后确认同步。被拒绝的写入可通过 `database.syncFailures()` 查看。
 
 服务端通过 Sync Streams YAML 配置下行授权、过滤和字段投影。`users` 由 Auth 模块管理。Schema 发布仍用于把 Development 的集合结构部署到 Production。
+
+### Synced enum columns
+
+A single-choice enum uses `integer` or `text` according to its server field definition. For multiple-choice enums, declare a `text` column with `logical_type` from the server schema. Use `enum_int_array` for integer codes and `enum_text_array` for text codes.
+
+```swift
+.object(["name": .string("tags"), "type": .string("text"), "logical_type": .string("enum_int_array")])
+```
+
+SQLite stores the multi-select value as JSON text, such as `[0,2]`. Synchronization sends the value as a JSON array. An empty single selection is SQL `NULL`. An empty multiple selection is `[]`.

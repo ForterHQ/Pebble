@@ -50,6 +50,9 @@ func InstallWithExtensions(app core.App, mode string, registry *modules.Platform
 	}
 	app.OnRecordAfterUpdateSuccess("users").BindFunc(userChanged)
 	app.OnRecordAfterDeleteSuccess("users").BindFunc(userChanged)
+	app.OnRecordDeleteRequest("users").BindFunc(func(e *core.RecordRequestEvent) error {
+		return e.ForbiddenError("请在「认证服务 → 认证用户」中删除账号", nil)
+	})
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
 			return err

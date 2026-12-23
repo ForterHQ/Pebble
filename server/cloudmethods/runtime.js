@@ -8,7 +8,7 @@
         if (result === undefined) throw new TypeError("handle 必须返回 JSON 值");
         return result;
     };
-    const comparisons = ["eq", "neq", "in", "notIn", "is", "gt", "gte", "lt", "lte", "containsText"];
+    const comparisons = ["eq", "neq", "in", "notIn", "is", "gt", "gte", "lt", "lte", "containsText", "has", "hasAny", "hasAll"];
     const condition = (op, field, value) => ({ op, field, value });
     const group = (op) => (...children) => ({ op, children });
     const predicates = Object.freeze({

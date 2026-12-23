@@ -375,7 +375,49 @@ func tableColumns(ctx context.Context, tx *sql.Tx, table string) ([]streams.Colu
 		}
 		break
 	}
+	if err := annotateEnumColumns(ctx, tx, table, columns); err != nil {
+		return nil, err
+	}
 	return columns, nil
+}
+
+func annotateEnumColumns(ctx context.Context, tx *sql.Tx, table string, columns []streams.Column) error {
+	var hasCollections bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='_collections' AND type='table')").Scan(&hasCollections); err != nil || !hasCollections {
+		return err
+	}
+	var fields string
+	err := tx.QueryRowContext(ctx, "SELECT fields FROM _collections WHERE name=? COLLATE NOCASE", table).Scan(&fields)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var schema []struct {
+		Name      string
+		Type      string
+		ValueType string
+		MaxSelect int
+	}
+	if err := json.Unmarshal([]byte(fields), &schema); err != nil {
+		return err
+	}
+	enums := make(map[string]string)
+	for _, field := range schema {
+		if field.Type != "select" || (field.ValueType != "int" && field.ValueType != "text") {
+			continue
+		}
+		logicalType := "enum_" + field.ValueType
+		if field.MaxSelect > 1 {
+			logicalType += "_array"
+		}
+		enums[field.Name] = logicalType
+	}
+	for i := range columns {
+		columns[i].LogicalType = enums[columns[i].Name]
+	}
+	return nil
 }
 
 func (b replicaBatch) baseline(ctx context.Context, tx *sql.Tx, version int64, relations map[string]*sourceRelation, allowMissingColumns bool) error {

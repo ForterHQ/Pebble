@@ -6,6 +6,8 @@ import (
 	"image"
 	"image/jpeg"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/pebble/pebble/core"
@@ -49,5 +51,54 @@ func TestSignedProfileSaveAndAvatarIsolation(t *testing.T) {
 	}
 	if w := call(t, h, "/api/auth/v1/me/avatar", nil, &other); w.Code != http.StatusNotFound {
 		t.Fatalf("other account received avatar: %d", w.Code)
+	}
+
+	admins, err := s.App.FindCollectionByNameOrId(core.CollectionNameSuperusers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := core.NewRecord(admins)
+	admin.SetEmail("avatar-admin@example.test")
+	admin.SetRandomPassword()
+	if err := s.App.Save(admin); err != nil {
+		t.Fatal(err)
+	}
+	adminToken, err := admin.NewAuthToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatarPath := "/api/files/" + users.Id + "/" + saved.ID + "/" + url.PathEscape(saved.Avatar)
+	if w := call(t, h, avatarPath+"?thumb=100x100", nil, nil); w.Code != http.StatusForbidden {
+		t.Fatalf("unauthenticated administrator thumbnail request: %d", w.Code)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		query     string
+		size      int
+		protected bool
+	}{
+		{name: "thumbnail", query: "?thumb=100x100", size: 100},
+		{name: "original", size: 128},
+		{name: "protected thumbnail", query: "?thumb=100x100", size: 100, protected: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			users.Fields.GetByName("avatar").(*core.FileField).Protected = tc.protected
+			if err := s.App.Save(users); err != nil {
+				t.Fatal(err)
+			}
+
+			req := httptest.NewRequest(http.MethodGet, avatarPath+tc.query, nil)
+			req.Header.Set("Authorization", adminToken)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/jpeg" {
+				t.Fatalf("administrator avatar request: %d (%s)", w.Code, w.Header().Get("Content-Type"))
+			}
+			imageConfig, err := jpeg.DecodeConfig(w.Body)
+			if err != nil || imageConfig.Width != tc.size || imageConfig.Height != tc.size {
+				t.Fatalf("avatar dimensions: %dx%d (%v)", imageConfig.Width, imageConfig.Height, err)
+			}
+		})
 	}
 }

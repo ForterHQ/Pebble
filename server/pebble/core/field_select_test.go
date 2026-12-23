@@ -1,517 +1,182 @@
 package core_test
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/pebble/pebble/core"
 	"github.com/pebble/pebble/tests"
-	"github.com/pebble/pebble/tools/types"
 )
 
 func TestSelectFieldBaseMethods(t *testing.T) {
 	testFieldBaseMethods(t, core.FieldTypeSelect)
 }
 
-func TestSelectFieldColumnType(t *testing.T) {
-	app, _ := tests.NewTestApp()
+func TestSelectFieldTypedValues(t *testing.T) {
+	app, err := tests.NewTestApp()
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer app.Cleanup()
 
-	scenarios := []struct {
-		name     string
-		field    *core.SelectField
-		expected string
-	}{
-		{
-			"single (zero)",
-			&core.SelectField{},
-			"TEXT DEFAULT '' NOT NULL",
-		},
-		{
-			"single",
-			&core.SelectField{MaxSelect: 1},
-			"TEXT DEFAULT '' NOT NULL",
-		},
-		{
-			"multiple",
-			&core.SelectField{MaxSelect: 2},
-			"TEXT DEFAULT '[]' NOT NULL",
-		},
+	collection := core.NewBaseCollection("typed_enums")
+	collection.Fields.Add(
+		&core.SelectField{Name: "empty", ValueType: core.SelectTypeInt},
+		&core.SelectField{Name: "position", ValueType: core.SelectTypeInt, Options: []core.SelectOption{{Note: "位置"}, {Note: "联系人"}}},
+		&core.SelectField{Name: "color", ValueType: core.SelectTypeText, Options: []core.SelectOption{{Code: "001"}, {Code: "none"}}},
+		&core.SelectField{Name: "positions", ValueType: core.SelectTypeInt, MaxSelect: 2, Options: []core.SelectOption{{}, {}}},
+		&core.SelectField{Name: "colors", ValueType: core.SelectTypeText, MaxSelect: 2, Options: []core.SelectOption{{Code: "001"}, {Code: "none"}}},
+	)
+	if err := app.Save(collection); err != nil {
+		t.Fatal(err)
 	}
 
-	for _, s := range scenarios {
-		t.Run(s.name, func(t *testing.T) {
-			if v := s.field.ColumnType(app); v != s.expected {
-				t.Fatalf("Expected\n%q\ngot\n%q", s.expected, v)
-			}
-		})
+	columns, err := app.TableInfo(collection.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTypes := map[string]string{"position": "INTEGER", "color": "TEXT", "positions": "TEXT", "colors": "TEXT"}
+	for _, column := range columns {
+		if want, found := wantTypes[column.Name]; found && column.Type != want {
+			t.Errorf("%s column type: got %s, want %s", column.Name, column.Type, want)
+		}
+	}
+	record := core.NewRecord(collection)
+	assertEnumJSON(t, collection.Fields.GetByName("empty").(*core.SelectField).Options, "[]")
+	assertEnumJSON(t, record.Get("empty"), "null")
+	assertEnumJSON(t, record.Get("position"), "null")
+	assertEnumJSON(t, record.Get("color"), "null")
+	assertEnumJSON(t, record.Get("positions"), "[]")
+	assertEnumJSON(t, record.Get("colors"), "[]")
+	record.Set("position", 0)
+	record.Set("color", "none")
+	record.Set("positions", []int{0})
+	record.Set("positions+", 1)
+	record.Set("positions-", 0)
+	record.Set("+positions", 0)
+	record.Set("colors", []string{"001", "none"})
+	if err := app.Save(record); err != nil {
+		t.Fatal(err)
+	}
+
+	record, err = app.FindRecordById(collection, record.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEnumJSON(t, record.Get("position"), "0")
+	assertEnumJSON(t, record.Get("color"), `"none"`)
+	assertEnumJSON(t, record.Get("positions"), "[0,1]")
+	assertEnumJSON(t, record.Get("colors"), `["001","none"]`)
+
+	for _, tc := range []struct {
+		field string
+		value any
+		want  string
+	}{
+		{"position", "0", "安全整数"},
+		{"position", 0.5, "安全整数"},
+		{"position", true, "安全整数"},
+		{"position", 5, "不在该字段"},
+		{"color", 1, "文本编码"},
+		{"colors", "001", "编码数组"},
+		{"positions", nil, "使用 [] 清空"},
+		{"positions", []any{0, nil}, "[1]"},
+		{"positions", []int{0, 0}, "重复"},
+	} {
+		record := record.Fresh()
+		record.Set(tc.field, tc.value)
+		err := app.Save(record)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s=%v: got %v, want %s", tc.field, tc.value, err, tc.want)
+		}
+	}
+
+	record.Set("position", nil)
+	record.Set("positions", []int{})
+	if err := app.Save(record); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestSelectFieldIsMultiple(t *testing.T) {
-	scenarios := []struct {
-		name     string
-		field    *core.SelectField
-		expected bool
-	}{
-		{
-			"single (zero)",
-			&core.SelectField{},
-			false,
-		},
-		{
-			"single",
-			&core.SelectField{MaxSelect: 1},
-			false,
-		},
-		{
-			"multiple (>1)",
-			&core.SelectField{MaxSelect: 2},
-			true,
-		},
+func TestSelectFieldOptionChanges(t *testing.T) {
+	app, err := tests.NewTestApp()
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	for _, s := range scenarios {
-		t.Run(s.name, func(t *testing.T) {
-			if v := s.field.IsMultiple(); v != s.expected {
-				t.Fatalf("Expected %v, got %v", s.expected, v)
-			}
-		})
-	}
-}
-
-func TestSelectFieldPrepareValue(t *testing.T) {
-	app, _ := tests.NewTestApp()
 	defer app.Cleanup()
 
-	record := core.NewRecord(core.NewBaseCollection("test"))
+	collection := core.NewBaseCollection("enum_changes")
+	collection.Fields.Add(&core.TextField{Name: "title"}, &core.SelectField{
+		Name: "category", ValueType: core.SelectTypeInt, Required: true, Options: []core.SelectOption{{}, {}},
+	})
+	if err := app.Save(collection); err != nil {
+		t.Fatal(err)
+	}
+	record := core.NewRecord(collection)
+	record.Set("title", "keep this")
+	if err := app.Save(record); err == nil {
+		t.Fatal("required enum accepted empty value")
+	}
+	record.Set("category", 0)
+	if err := app.Save(record); err != nil {
+		t.Fatal(err)
+	}
+	enum := collection.Fields.GetByName("category").(*core.SelectField)
+	options := enum.Options
+	enum.Options = options[1:]
+	if err := app.Save(collection); err == nil || !strings.Contains(err.Error(), "仍被 1 条记录使用") {
+		t.Fatalf("expected referenced option error, got %v", err)
+	}
+	enum.Options = append(options[:1:1], core.SelectOption{Note: "new"})
+	if err := app.Save(collection); err != nil {
+		t.Fatal(err)
+	}
+	assertEnumJSON(t, enum.Options[1].Code, "2")
 
-	scenarios := []struct {
-		raw      any
-		field    *core.SelectField
-		expected string
-	}{
-		// single
-		{nil, &core.SelectField{}, `""`},
-		{"", &core.SelectField{}, `""`},
-		{123, &core.SelectField{}, `"123"`},
-		{"a", &core.SelectField{}, `"a"`},
-		{`["a"]`, &core.SelectField{}, `"a"`},
-		{[]string{}, &core.SelectField{}, `""`},
-		{[]string{"a", "b"}, &core.SelectField{}, `"b"`},
+	stale, err := app.FindCollectionByNameOrId(collection.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Custom codes are accepted in display order, followed by automatic allocation.
+	enum.Options = append(enum.Options, core.SelectOption{Code: 8}, core.SelectOption{Code: 4}, core.SelectOption{})
+	if err := app.Save(collection); err != nil {
+		t.Fatal(err)
+	}
+	assertEnumJSON(t, enum.Options[2].Code, "8")
+	assertEnumJSON(t, enum.Options[3].Code, "4")
+	assertEnumJSON(t, enum.Options[4].Code, "9")
+	assertEnumJSON(t, enum.NextCode, "10")
 
-		// multiple
-		{nil, &core.SelectField{MaxSelect: 2}, `[]`},
-		{"", &core.SelectField{MaxSelect: 2}, `[]`},
-		{123, &core.SelectField{MaxSelect: 2}, `["123"]`},
-		{"a", &core.SelectField{MaxSelect: 2}, `["a"]`},
-		{`["a"]`, &core.SelectField{MaxSelect: 2}, `["a"]`},
-		{[]string{}, &core.SelectField{MaxSelect: 2}, `[]`},
-		{[]string{"a", "b", "c"}, &core.SelectField{MaxSelect: 2}, `["a","b","c"]`},
+	staleField := stale.Fields.GetByName("category").(*core.SelectField)
+	staleField.Options = append(staleField.Options, core.SelectOption{Code: 10})
+	if err := app.Save(stale); err == nil || !strings.Contains(err.Error(), "请刷新后重试") {
+		t.Fatalf("expected stale option update error, got %v", err)
+	}
+	// An unused value below the counter cannot be assigned by a later edit.
+	enum.Options = append(enum.Options, core.SelectOption{Code: 1})
+	if err := app.Save(collection); err == nil || !strings.Contains(err.Error(), "至少为 10") {
+		t.Fatalf("expected reserved option error, got %v", err)
 	}
 
-	for i, s := range scenarios {
-		t.Run(fmt.Sprintf("%d_%#v_%v", i, s.raw, s.field.IsMultiple()), func(t *testing.T) {
-			v, err := s.field.PrepareValue(record, s.raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			vRaw, err := json.Marshal(v)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			if string(vRaw) != s.expected {
-				t.Fatalf("Expected %q, got %q", s.expected, vRaw)
-			}
-		})
+	enum.ValueType = core.SelectTypeText
+	enum.Required = false
+	enum.Options = []core.SelectOption{{Code: "none"}}
+	if err := app.Save(collection); err != nil {
+		t.Fatal(err)
 	}
+	record, err = app.FindRecordById(collection, record.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEnumJSON(t, record.Get("category"), "null")
+	assertEnumJSON(t, record.Get("title"), `"keep this"`)
 }
 
-func TestSelectFieldDriverValue(t *testing.T) {
-	app, _ := tests.NewTestApp()
-	defer app.Cleanup()
-
-	scenarios := []struct {
-		raw      any
-		field    *core.SelectField
-		expected string
-	}{
-		// single
-		{nil, &core.SelectField{}, `""`},
-		{"", &core.SelectField{}, `""`},
-		{123, &core.SelectField{}, `"123"`},
-		{"a", &core.SelectField{}, `"a"`},
-		{`["a"]`, &core.SelectField{}, `"a"`},
-		{[]string{}, &core.SelectField{}, `""`},
-		{[]string{"a", "b"}, &core.SelectField{}, `"b"`},
-
-		// multiple
-		{nil, &core.SelectField{MaxSelect: 2}, `[]`},
-		{"", &core.SelectField{MaxSelect: 2}, `[]`},
-		{123, &core.SelectField{MaxSelect: 2}, `["123"]`},
-		{"a", &core.SelectField{MaxSelect: 2}, `["a"]`},
-		{`["a"]`, &core.SelectField{MaxSelect: 2}, `["a"]`},
-		{[]string{}, &core.SelectField{MaxSelect: 2}, `[]`},
-		{[]string{"a", "b", "c"}, &core.SelectField{MaxSelect: 2}, `["a","b","c"]`},
-	}
-
-	for i, s := range scenarios {
-		t.Run(fmt.Sprintf("%d_%#v_%v", i, s.raw, s.field.IsMultiple()), func(t *testing.T) {
-			record := core.NewRecord(core.NewBaseCollection("test"))
-			record.SetRaw(s.field.GetName(), s.raw)
-
-			v, err := s.field.DriverValue(record)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			if s.field.IsMultiple() {
-				_, ok := v.(types.JSONArray[string])
-				if !ok {
-					t.Fatalf("Expected types.JSONArray value, got %T", v)
-				}
-			} else {
-				_, ok := v.(string)
-				if !ok {
-					t.Fatalf("Expected string value, got %T", v)
-				}
-			}
-
-			vRaw, err := json.Marshal(v)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			if string(vRaw) != s.expected {
-				t.Fatalf("Expected %q, got %q", s.expected, vRaw)
-			}
-		})
-	}
-}
-
-func TestSelectFieldValidateValue(t *testing.T) {
-	app, _ := tests.NewTestApp()
-	defer app.Cleanup()
-
-	collection := core.NewBaseCollection("test_collection")
-
-	values := []string{"a", "b", "c"}
-
-	scenarios := []struct {
-		name        string
-		field       *core.SelectField
-		record      func() *core.Record
-		expectError bool
-	}{
-		// single
-		{
-			"[single] zero field value (not required)",
-			&core.SelectField{Name: "test", Values: values, MaxSelect: 1},
-			func() *core.Record {
-				record := core.NewRecord(collection)
-				record.SetRaw("test", "")
-				return record
-			},
-			false,
-		},
-		{
-			"[single] zero field value (required)",
-			&core.SelectField{Name: "test", Values: values, MaxSelect: 1, Required: true},
-			func() *core.Record {
-				record := core.NewRecord(collection)
-				record.SetRaw("test", "")
-				return record
-			},
-			true,
-		},
-		{
-			"[single] unknown value",
-			&core.SelectField{Name: "test", Values: values, MaxSelect: 1},
-			func() *core.Record {
-				record := core.NewRecord(collection)
-				record.SetRaw("test", "unknown")
-				return record
-			},
-			true,
-		},
-		{
-			"[single] known value",
-			&core.SelectField{Name: "test", Values: values, MaxSelect: 1},
-			func() *core.Record {
-				record := core.NewRecord(collection)
-				record.SetRaw("test", "a")
-				return record
-			},
-			false,
-		},
-		{
-			"[single] > MaxSelect",
-			&core.SelectField{Name: "test", Values: values, MaxSelect: 1},
-			func() *core.Record {
-				record := core.NewRecord(collection)
-				record.SetRaw("test", []string{"a", "b"})
-				return record
-			},
-			true,
-		},
-
-		// multiple
-		{
-			"[multiple] zero field value (not required)",
-			&core.SelectField{Name: "test", Values: values, MaxSelect: 2},
-			func() *core.Record {
-				record := core.NewRecord(collection)
-				record.SetRaw("test", []string{})
-				return record
-			},
-			false,
-		},
-		{
-			"[multiple] zero field value (required)",
-			&core.SelectField{Name: "test", Values: values, MaxSelect: 2, Required: true},
-			func() *core.Record {
-				record := core.NewRecord(collection)
-				record.SetRaw("test", []string{})
-				return record
-			},
-			true,
-		},
-		{
-			"[multiple] unknown value",
-			&core.SelectField{Name: "test", Values: values, MaxSelect: 2},
-			func() *core.Record {
-				record := core.NewRecord(collection)
-				record.SetRaw("test", []string{"a", "unknown"})
-				return record
-			},
-			true,
-		},
-		{
-			"[multiple] known value",
-			&core.SelectField{Name: "test", Values: values, MaxSelect: 2},
-			func() *core.Record {
-				record := core.NewRecord(collection)
-				record.SetRaw("test", []string{"a", "b"})
-				return record
-			},
-			false,
-		},
-		{
-			"[multiple] > MaxSelect",
-			&core.SelectField{Name: "test", Values: values, MaxSelect: 2},
-			func() *core.Record {
-				record := core.NewRecord(collection)
-				record.SetRaw("test", []string{"a", "b", "c"})
-				return record
-			},
-			true,
-		},
-		{
-			"[multiple] > MaxSelect (duplicated values)",
-			&core.SelectField{Name: "test", Values: values, MaxSelect: 2},
-			func() *core.Record {
-				record := core.NewRecord(collection)
-				record.SetRaw("test", []string{"a", "b", "b", "a"})
-				return record
-			},
-			false,
-		},
-	}
-
-	for _, s := range scenarios {
-		t.Run(s.name, func(t *testing.T) {
-			err := s.field.ValidateValue(context.Background(), app, s.record())
-
-			hasErr := err != nil
-			if hasErr != s.expectError {
-				t.Fatalf("Expected hasErr %v, got %v (%v)", s.expectError, hasErr, err)
-			}
-		})
-	}
-}
-
-func TestSelectFieldValidateSettings(t *testing.T) {
-	testDefaultFieldIdValidation(t, core.FieldTypeSelect)
-	testDefaultFieldNameValidation(t, core.FieldTypeSelect)
-	testDefaultFieldHelpValidation[core.SelectField](t)
-
-	app, _ := tests.NewTestApp()
-	defer app.Cleanup()
-
-	scenarios := []struct {
-		name         string
-		field        func() *core.SelectField
-		expectErrors []string
-	}{
-		{
-			"zero minimal",
-			func() *core.SelectField {
-				return &core.SelectField{
-					Id:   "test",
-					Name: "test",
-				}
-			},
-			[]string{"values"},
-		},
-		{
-			"MaxSelect > Values length",
-			func() *core.SelectField {
-				return &core.SelectField{
-					Id:        "test",
-					Name:      "test",
-					Values:    []string{"a", "b"},
-					MaxSelect: 3,
-				}
-			},
-			[]string{"maxSelect"},
-		},
-		{
-			"MaxSelect <= Values length",
-			func() *core.SelectField {
-				return &core.SelectField{
-					Id:        "test",
-					Name:      "test",
-					Values:    []string{"a", "b"},
-					MaxSelect: 2,
-				}
-			},
-			[]string{},
-		},
-	}
-
-	for _, s := range scenarios {
-		t.Run(s.name, func(t *testing.T) {
-			field := s.field()
-
-			collection := core.NewBaseCollection("test_collection")
-			collection.Fields.Add(field)
-
-			errs := field.ValidateSettings(context.Background(), app, collection)
-
-			tests.TestValidationErrors(t, errs, s.expectErrors)
-		})
-	}
-}
-
-func TestSelectFieldFindSetter(t *testing.T) {
-	values := []string{"a", "b", "c", "d"}
-
-	scenarios := []struct {
-		name      string
-		key       string
-		value     any
-		field     *core.SelectField
-		hasSetter bool
-		expected  string
-	}{
-		{
-			"no match",
-			"example",
-			"b",
-			&core.SelectField{Name: "test", MaxSelect: 1, Values: values},
-			false,
-			"",
-		},
-		{
-			"exact match (single)",
-			"test",
-			"b",
-			&core.SelectField{Name: "test", MaxSelect: 1, Values: values},
-			true,
-			`"b"`,
-		},
-		{
-			"exact match (multiple)",
-			"test",
-			[]string{"a", "b"},
-			&core.SelectField{Name: "test", MaxSelect: 2, Values: values},
-			true,
-			`["a","b"]`,
-		},
-		{
-			"append (single)",
-			"test+",
-			"b",
-			&core.SelectField{Name: "test", MaxSelect: 1, Values: values},
-			true,
-			`"b"`,
-		},
-		{
-			"append (multiple)",
-			"test+",
-			[]string{"a"},
-			&core.SelectField{Name: "test", MaxSelect: 2, Values: values},
-			true,
-			`["c","d","a"]`,
-		},
-		{
-			"prepend (single)",
-			"+test",
-			"b",
-			&core.SelectField{Name: "test", MaxSelect: 1, Values: values},
-			true,
-			`"d"`, // the last of the existing values
-		},
-		{
-			"prepend (multiple)",
-			"+test",
-			[]string{"a"},
-			&core.SelectField{Name: "test", MaxSelect: 2, Values: values},
-			true,
-			`["a","c","d"]`,
-		},
-		{
-			"subtract (single)",
-			"test-",
-			"d",
-			&core.SelectField{Name: "test", MaxSelect: 1, Values: values},
-			true,
-			`"c"`,
-		},
-		{
-			"subtract (multiple)",
-			"test-",
-			[]string{"unknown", "c"},
-			&core.SelectField{Name: "test", MaxSelect: 2, Values: values},
-			true,
-			`["d"]`,
-		},
-	}
-
-	for _, s := range scenarios {
-		t.Run(s.name, func(t *testing.T) {
-			collection := core.NewBaseCollection("test_collection")
-			collection.Fields.Add(s.field)
-
-			setter := s.field.FindSetter(s.key)
-
-			hasSetter := setter != nil
-			if hasSetter != s.hasSetter {
-				t.Fatalf("Expected hasSetter %v, got %v", s.hasSetter, hasSetter)
-			}
-
-			if !hasSetter {
-				return
-			}
-
-			record := core.NewRecord(collection)
-			record.SetRaw(s.field.GetName(), []string{"c", "d"})
-
-			setter(record, s.value)
-
-			raw, err := json.Marshal(record.Get(s.field.GetName()))
-			if err != nil {
-				t.Fatal(err)
-			}
-			rawStr := string(raw)
-
-			if rawStr != s.expected {
-				t.Fatalf("Expected %q, got %q", s.expected, rawStr)
-			}
-		})
+func assertEnumJSON(t *testing.T, value any, want string) {
+	t.Helper()
+	got, err := json.Marshal(value)
+	if err != nil || string(got) != want {
+		t.Fatalf("got %s, want %s (%v)", got, want, err)
 	}
 }

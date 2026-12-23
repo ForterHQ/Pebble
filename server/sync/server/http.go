@@ -346,6 +346,18 @@ func rejectedUpload(code, message string) error { return &MutationError{Code: co
 // The mobile SDKs store structured values as SQLite TEXT. Preserve raw JSON tokens
 // for JSONField, which also accepts strings from multipart forms.
 func decodeUploadField(field core.Field, value json.RawMessage) (any, error) {
+	if enum, ok := field.(*core.SelectField); ok {
+		decoder := json.NewDecoder(bytes.NewReader(value))
+		decoder.UseNumber()
+		var input any
+		if err := decoder.Decode(&input); err != nil {
+			return nil, err
+		}
+		if enum.IsMultiple() && input == nil {
+			return nil, errors.New("应提交枚举编码数组，使用 [] 清空")
+		}
+		return enum.PrepareValue(nil, input)
+	}
 	multi, _ := field.(core.MultiValuer)
 	multiple := multi != nil && multi.IsMultiple()
 	if field.Type() == core.FieldTypeJSON || field.Type() == core.FieldTypeGeoPoint || multiple {

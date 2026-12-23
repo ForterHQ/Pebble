@@ -1,6 +1,6 @@
 # Pebble Flutter 待办示例
 
-使用仓库中的 [Pebble Flutter SDK](../../sdk/flutter/README.md)。在 Pebble Development 环境部署现有示例的 `todos`、`tags` 集合和同步规则，再运行应用。
+使用仓库中的 [Pebble Flutter SDK](../../sdk/flutter/README.md)。在 Pebble Development 环境部署现有示例的 `todos`、`tags` 集合和同步规则，为两条规则开启自动订阅并发布。新账号首次登录后，在待办页打开同步开关。
 
 ```sh
 flutter pub get
@@ -33,4 +33,6 @@ flutter build ios --release --no-codesign --dart-define=PEBBLE_URL=https://pebbl
 
 ## 设备测试
 
-`flutter test -d <device> integration_test/local_account_test.dart` 使用设备上的安全存储和 SQLite，验证会话恢复、离线记录和提交后的查询流。也可用相同的 `--dart-define=PEBBLE_DEVICE_TEST_ID=<id>` 分两次运行。第一次加 `--no-uninstall --dart-define=PEBBLE_DEVICE_TEST_PHASE=prepare` 保留测试应用及其数据，停止应用进程后第二次设置 `--dart-define=PEBBLE_DEVICE_TEST_PHASE=verify`。测试认证由注入的 HTTP 客户端提供。
+`flutter test -d <device> integration_test/local_account_test.dart` 使用设备上的安全存储和 SQLite，在默认 worker 路径验证会话恢复、离线记录和提交后的查询流。也可用相同的 `--dart-define=PEBBLE_DEVICE_TEST_ID=<id>` 分两次运行。第一次加 `--no-uninstall --dart-define=PEBBLE_DEVICE_TEST_PHASE=prepare` 保留测试应用及其数据，停止应用进程后第二次设置 `--dart-define=PEBBLE_DEVICE_TEST_PHASE=verify`。注入的 HTTP 客户端仅用于创建和清理测试会话。
+
+`flutter test -d <device> integration_test/device_identity_test.dart` 检查不同服务器的登录请求使用同一个平台设备 ID。在专用模拟器上可用 `--no-uninstall --dart-define=PEBBLE_PRINT_DEVICE_TEST_ID=true` 取得基线，再在清应用数据或重装后运行同一用例，传入 `--dart-define=PEBBLE_EXPECTED_DEVICE_ID=<基线>` 验证。

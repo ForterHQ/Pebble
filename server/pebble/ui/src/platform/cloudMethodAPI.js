@@ -57,6 +57,15 @@ function describeRule(rule) {
 }
 
 export function columnType(field) {
+    if (field.type === "select") {
+        const options = field.options ?? [];
+        const scalar = options.length
+            ? options.map(({ code }) => JSON.stringify(code)).join(" | ")
+            : field.valueType === "int"
+            ? "number"
+            : "string";
+        return field.multiple ? `Array<${scalar}>` : `${scalar} | null`;
+    }
     if (field.multiple) return "string[]";
     return {
         bool: "boolean",
@@ -96,13 +105,15 @@ export function methodDeclarations(editor, tables) {
         ...handlerInput,
         "};",
         "",
-        ...(client ? [
-            "/** Input for SDK or HTTP calls to the published method. */",
-            "export type MethodCallInput = {",
-            ...publishedInput,
-            "};",
-            "",
-        ] : []),
+        ...(client
+            ? [
+                "/** Input for SDK or HTTP calls to the published method. */",
+                "export type MethodCallInput = {",
+                ...publishedInput,
+                "};",
+                "",
+            ]
+            : []),
         "type MethodTables = {",
         ...schema,
         "};",

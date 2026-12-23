@@ -869,6 +869,20 @@ func onCollectionSaveExecute(e *CollectionEvent) error {
 	txErr := e.App.RunInTransaction(func(txApp App) error {
 		e.App = txApp
 
+		if !e.Collection.IsView() {
+			// Read the saved counter and option set in the schema write transaction.
+			if oldCollection != nil {
+				var err error
+				oldCollection, err = txApp.FindCollectionByNameOrId(e.Collection.Id)
+				if err != nil {
+					return err
+				}
+			}
+			if err := prepareCollectionSelectFields(txApp, e.Collection, oldCollection); err != nil {
+				return err
+			}
+		}
+
 		isView := e.Collection.IsView()
 
 		// ensures that the view collection shema is properly loaded

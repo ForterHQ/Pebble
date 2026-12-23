@@ -11,19 +11,21 @@ import (
 )
 
 type Column struct {
-	Name       string
-	Type       string
-	PrimaryKey int
-	RowIDAlias bool
+	Name        string
+	Type        string
+	PrimaryKey  int
+	RowIDAlias  bool
+	LogicalType string
 }
 
 type Projection struct {
 	sql string
 
-	Columns []Column
-	Names   []string
-	Keys    int
-	Table   string
+	Columns    []Column
+	Names      []string
+	Keys       int
+	Table      string
+	enumArrays map[string]bool
 }
 
 func quote(identifier string) string { return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"` }
@@ -90,6 +92,14 @@ func (q Query) Projection(table string, columns []Column) Projection {
 	}
 	if q.wildcard && q.wildcardAt == len(q.outputs) {
 		appendWildcard()
+	}
+	for name, column := range q.ProjectedColumns(columns) {
+		if strings.HasSuffix(column.LogicalType, "_array") {
+			if p.enumArrays == nil {
+				p.enumArrays = make(map[string]bool)
+			}
+			p.enumArrays[name] = true
+		}
 	}
 	p.prepare(expressions, q.filters, q.functions, q.Alias, q.Table)
 	return p
@@ -171,6 +181,9 @@ func (p Projection) Scan(rows *sql.Rows) (key string, id string, data string, er
 			}
 		}
 		if _, binary := value.([]byte); !binary {
+			if text, ok := value.(string); ok && p.enumArrays[name] && strings.HasPrefix(text, "[") && json.Valid([]byte(text)) {
+				value = json.RawMessage(text)
+			}
 			object[name] = value
 		}
 	}

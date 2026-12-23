@@ -23,6 +23,15 @@ class _Table {
   final Json definition;
   final String name;
   final List<Json> columns;
+  Iterable<String> get enumArrays => columns
+      .where(
+        (column) => const {
+          'enum_int_array',
+          'enum_text_array',
+        }.contains(column['logical_type']),
+      )
+      .map((column) => column['name'] as String);
+
   Json? rawPut;
   Json? rawDelete;
   String get sqlName => definition['view_name'] as String? ?? name;
@@ -130,7 +139,7 @@ class _Store {
   }
 
   final Database db;
-  final SendPort responses;
+  final void Function(Object?) responses;
   late final String clientId;
   final tables = <String, _Table>{};
   final watches = <int, _Watch>{};
@@ -237,6 +246,7 @@ class _Store {
     'allocate' => allocateCheckpoint(),
     'status' => status(),
     'failures' => failures(),
+    'firstFailure' => firstFailure(arg as (int, int)),
     _ => throw StateError('Unknown SQLite command $name'),
   };
 
@@ -277,7 +287,7 @@ class _Store {
     };
     versions = next;
     schemaVersion = schema;
-    responses.send(('commit', 0, null));
+    responses(('commit', 0, null));
     for (final entry in watches.entries) {
       final watch = entry.value;
       if (!schemaChanged &&
@@ -289,9 +299,9 @@ class _Store {
       try {
         if (schemaChanged)
           watch.dependencies = observeDependencies(watch.queries);
-        responses.send(('rows', entry.key, read(watch.queries)));
+        responses(('rows', entry.key, read(watch.queries)));
       } catch (error) {
-        responses.send(('watchError', entry.key, error.toString()));
+        responses(('watchError', entry.key, error.toString()));
       }
     }
   }
@@ -300,7 +310,7 @@ class _Store {
     final deps = observeDependencies(queries);
     final rows = read(queries);
     watches[id] = _Watch(queries, deps);
-    responses.send(('rows', id, rows));
+    responses(('rows', id, rows));
   }
 
   Set<String>? observeDependencies(List<DatabaseSql> queries) {
@@ -411,16 +421,21 @@ class _Store {
           if (replacement != null &&
               jsonEncode(old.definition) == jsonEncode(replacement.definition))
             continue;
+          final changedEnums = replacement == null
+              ? const <String>{}
+              : _changedEnumColumns(old, replacement);
+          _rejectChangedEnumWrites(old, changedEnums);
           final pending = db
               .select(
                 '''
             SELECT 1 FROM pebble_entries e JOIN pebble_transactions t ON t.id=e.tx
-            WHERE json_extract(e.item,'\$.collection')=? LIMIT 1
+            WHERE json_extract(e.item,'\$.collection')=? AND t.state='queued' LIMIT 1
           ''',
                 [old.name],
               )
               .isNotEmpty;
-          if (pending && !_preservesQueuedColumns(old, replacement))
+          if (pending &&
+              !_preservesQueuedColumns(old, replacement, changedEnums))
             throw const PebbleException(
               'PENDING_WRITES',
               'Schema change would alter a queued collection',
@@ -466,7 +481,82 @@ class _Store {
 
   String _staging(_Table table) => 'pebble_migration_${table.name}';
 
-  bool _preservesQueuedColumns(_Table old, _Table? next) {
+  Json _encodeEnumMutation(Json item) {
+    final table = tables[item['collection']];
+    if (table == null || item['values'] is! Map) return item;
+    final values = object(item['values']);
+    for (final name in table.enumArrays) {
+      if (!values.containsKey(name)) continue;
+      final value = values[name];
+      if (value is String && value.startsWith('[')) {
+        try {
+          final decoded = jsonDecode(value);
+          if (decoded is List) values[name] = decoded;
+        } on FormatException {
+          // The server rejects invalid values with the offending field name.
+        }
+      } else if (value == null && item['action'] == 'PUT') {
+        values[name] = [];
+      }
+    }
+    return {...item, 'values': values};
+  }
+
+  Set<String> _changedEnumColumns(_Table old, _Table next) {
+    final previous = {
+      for (final column in old.columns)
+        column['name'] as String: column['logical_type'] as String?,
+    };
+    final changed = <String>{};
+    for (final column in next.columns) {
+      final name = column['name'] as String;
+      final type = column['logical_type'] as String?;
+      final before = previous[name];
+      if (previous.containsKey(name) &&
+          before != type &&
+          (before?.startsWith('enum_') == true ||
+              type?.startsWith('enum_') == true)) {
+        changed.add(name);
+      }
+    }
+    return changed;
+  }
+
+  void _rejectChangedEnumWrites(_Table old, Set<String> columns) {
+    if (columns.isEmpty) return;
+    final transactions = db.select(
+      '''
+      SELECT DISTINCT t.id,t.body FROM pebble_transactions t
+      JOIN pebble_entries e ON e.tx=t.id
+      JOIN json_each(e.item,'\$.values') field
+      WHERE t.state='queued' AND json_extract(e.item,'\$.collection')=?
+        AND field.key IN (SELECT value FROM json_each(?))
+      ''',
+      [old.name, jsonEncode(columns.toList())],
+    );
+    for (final row in transactions) {
+      db.execute('INSERT OR IGNORE INTO pebble_failures VALUES(?,?,?)', [
+        row['id'],
+        row['body'],
+        jsonEncode({
+          'code': 'ENUM_SCHEMA_CHANGED',
+          'message': '枚举字段类型已变更，请重新提交这笔离线写入',
+        }),
+      ]);
+      db.execute("UPDATE pebble_transactions SET state='uploaded' WHERE id=?", [
+        row['id'],
+      ]);
+    }
+    if (transactions.isNotEmpty) {
+      db.execute('UPDATE pebble_meta SET needs_write=1,target=0');
+    }
+  }
+
+  bool _preservesQueuedColumns(
+    _Table old,
+    _Table? next,
+    Set<String> changedEnums,
+  ) {
     if (next == null ||
         old.raw ||
         next.raw ||
@@ -477,12 +567,21 @@ class _Store {
     }
     final types = {
       for (final column in next.columns)
-        column['name']: (column['type'] as String).toUpperCase(),
+        column['name']: (
+          (column['type'] as String).toUpperCase(),
+          column['logical_type'],
+        ),
     };
-    return old.columns.every(
-      (column) =>
-          types[column['name']] == (column['type'] as String).toUpperCase(),
-    );
+    return old.columns
+        .where((column) => !changedEnums.contains(column['name']))
+        .every(
+          (column) =>
+              types[column['name']] ==
+              (
+                (column['type'] as String).toUpperCase(),
+                column['logical_type'],
+              ),
+        );
   }
 
   void _dropTable(_Table old, _Table? next) {
@@ -837,7 +936,11 @@ class _Store {
         'client_id': clientId,
         'transaction': '$id',
         'mutations': entries
-            .map((row) => jsonDecode(row['item'] as String))
+            .map(
+              (row) => _encodeEnumMutation(
+                object(jsonDecode(row['item'] as String)),
+              ),
+            )
             .toList(),
       });
       if (utf8.encode(payload).length > 2 << 20) {

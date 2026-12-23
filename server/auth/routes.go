@@ -291,7 +291,7 @@ func (s *Service) verifyCode(re *core.RequestEvent) error {
 				return err
 			}
 		}
-		result, err = s.issue(tx, u, i.ID, req.DeviceInfo, re.RemoteIP(), re.Request.UserAgent())
+		result, err = s.login(tx, u, i.ID, req.DeviceInfo, re.RemoteIP(), re.Request.UserAgent())
 		return err
 	})
 	if err != nil {
@@ -345,7 +345,7 @@ func (s *Service) passwordLogin(re *core.RequestEvent) error {
 		if err != nil || u.GetString("status") != "active" {
 			return errors.New("账号不可用")
 		}
-		result, err = s.issue(tx, u, identity.ID, req.DeviceInfo, re.RemoteIP(), re.Request.UserAgent())
+		result, err = s.login(tx, u, identity.ID, req.DeviceInfo, re.RemoteIP(), re.Request.UserAgent())
 		return err
 	})
 	if err != nil {
@@ -378,7 +378,7 @@ func (s *Service) anonymous(re *core.RequestEvent) error {
 		if err != nil {
 			return err
 		}
-		out, err = s.issue(tx, u, "", req.DeviceInfo, re.RemoteIP(), re.Request.UserAgent())
+		out, err = s.login(tx, u, "", req.DeviceInfo, re.RemoteIP(), re.Request.UserAgent())
 		return err
 	})
 	if err != nil {

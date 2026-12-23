@@ -264,7 +264,17 @@ func (d *database) mutate(table *core.Collection, grant Grant, request dbRequest
 			err = d.remove(table, records[i])
 		}
 		if err != nil {
-			return result, &databaseFailure{Table: table.Name, Operation: request.Op, Item: i + 1, cause: err}
+			failure := &databaseFailure{Table: table.Name, Operation: request.Op, Item: i + 1, cause: err}
+			var fields validation.Errors
+			if errors.As(err, &fields) {
+				if len(fields) == 1 {
+					for field := range fields {
+						failure.Field = field
+					}
+				}
+				failure.cause = reject(422, "VALIDATION_FAILED", limitString(fields.Error(), 512))
+			}
+			return result, failure
 		}
 		d.writes++
 		if len(request.Returning) > 0 {
@@ -356,7 +366,7 @@ func (d *database) insert(table *core.Collection, allowed []string, data map[str
 	if !allowedRow {
 		return nil, forbidden()
 	}
-	return record, submit(form)
+	return record, form.Submit()
 }
 
 // Evaluate the Create Rule against an in-memory candidate represented by a
@@ -400,16 +410,7 @@ func (d *database) update(table *core.Collection, record *core.Record, allowed [
 	if !allowedRow {
 		return unavailable()
 	}
-	return submit(form)
-}
-
-func submit(form *forms.RecordUpsert) error {
-	err := form.Submit()
-	var validationErrors validation.Errors
-	if errors.As(err, &validationErrors) {
-		return reject(422, "VALIDATION_FAILED", limitString(validationErrors.Error(), 512))
-	}
-	return err
+	return form.Submit()
 }
 
 func (d *database) remove(table *core.Collection, record *core.Record) error {

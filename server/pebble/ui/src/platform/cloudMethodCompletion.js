@@ -17,6 +17,9 @@ const filters = [
     method("lt", "小于"),
     method("lte", "小于等于"),
     method("containsText", "匹配文本子串"),
+    method("has", "多选枚举包含指定编码"),
+    method("hasAny", "多选枚举包含任一个编码"),
+    method("hasAll", "多选枚举包含全部编码"),
 ];
 const filterGroups = [method("and", "全部条件成立"), method("or", "任一条件成立"), method("not", "排除条件")];
 const where = method("where", "用 and、or、not 组合条件");
@@ -229,13 +232,23 @@ function stringOptions(node, args, receiver, op, tables, context) {
     }
     const canFilter = ["query", "count", "filter"].includes(receiver?.kind);
     if (canFilter && op === "containsText") {
-        return rootFields.filter(({ type, multiple }) =>
-            !multiple && ["text", "editor", "email", "url", "select"].includes(type)
-        ).map((field) => property(field.name, columnType(field)));
+        return rootFields.filter(({ type, multiple }) => !multiple && ["text", "editor", "email", "url"].includes(type))
+            .map((field) => property(field.name, columnType(field)));
+    }
+    if (canFilter && ["has", "hasAny", "hasAll"].includes(op)) {
+        return rootFields.filter(({ type, multiple }) => multiple && type === "select")
+            .map((field) => property(field.name, columnType(field)));
     }
     const read = (receiver?.kind === "table" && op === "select") || (receiver?.kind === "write" && op === "returning")
         || (receiver?.kind === "query" && op === "order") || (canFilter && filters.some(({ label }) => label === op));
-    return read ? rootFields.map((field) => property(field.name, columnType(field))) : [];
+    return read
+        ? rootFields.map((field) => {
+            const examples = field.options?.slice(0, 4).map(({ code, note }) =>
+                note ? `${code}（${note}）` : String(code)
+            );
+            return property(field.name, [columnType(field), ...(examples ?? [])].join(" · "));
+        })
+        : [];
 }
 
 export function cloudCompletion(getConfig) {

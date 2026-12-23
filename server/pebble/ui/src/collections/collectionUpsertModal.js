@@ -1,4 +1,5 @@
 import { toDeleteProp } from "@/base/fieldSettings";
+import { selectOptionIssue } from "@/fields/select/options";
 import { collectionAuthOptionsTab } from "./collectionAuthOptionsTab";
 import { createdByIndexName, isCreatedByField } from "./collectionFields";
 import { collectionFieldsTab } from "./collectionFieldsTab";
@@ -165,6 +166,10 @@ function collectionUpsertModal(rawCollection, modalSettings) {
             return save(close);
         }
 
+        if (data.collection.type !== "view" && !await validateSelectOptions()) {
+            return;
+        }
+
         data.isSaving = true;
 
         app.modals.openCollectionChangesConfirmation(
@@ -175,6 +180,41 @@ function collectionUpsertModal(rawCollection, modalSettings) {
                 data.isSaving = false;
             },
         );
+    }
+
+    async function validateSelectOptions() {
+        for (const [fieldIndex, field] of (data.collection.fields ?? []).entries()) {
+            if (field.type !== "select" || field[toDeleteProp]) {
+                continue;
+            }
+            const original = data.originalCollection.fields?.find((old) =>
+                field.id && old.id === field.id && old.valueType === field.valueType
+            );
+            const options = field.options ?? [];
+            const index = options.findIndex((_, index) => selectOptionIssue(field, original, index));
+            if (index < 0 && (!field.required || options.length > 0)) {
+                continue;
+            }
+
+            const error = index < 0
+                ? { message: "必填的 Select 字段至少需要一个选项。" }
+                : { [index]: { code: { message: selectOptionIssue(field, original, index) } } };
+            app.store.errors = { fields: { [fieldIndex]: { options: error } } };
+            await changeTab("Fields");
+            const trigger = modal.querySelector(`button[name="fields.${fieldIndex}.options"]`);
+            trigger?.scrollIntoView({ block: "nearest" });
+            const dropdown = trigger?.popoverTargetElement;
+            if (dropdown && !dropdown.matches(":popover-open")) {
+                dropdown.showPopover({ source: trigger });
+            }
+            if (index >= 0) {
+                const row = dropdown?.querySelectorAll(".select-option-row")[index];
+                row?.scrollIntoView({ block: "nearest" });
+                row?.querySelector("input:not(:disabled)")?.focus({ preventScroll: true });
+            }
+            return false;
+        }
+        return true;
     }
 
     function exportPayload() {

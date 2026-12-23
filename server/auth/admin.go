@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -118,13 +119,16 @@ func (s *Service) bindAdmin(e *core.ServeEvent) {
 	})
 	g.POST("/test-delivery", s.sendCode)
 	g.POST("/test-email", s.sendTestEmail)
+	g.GET("/users", s.listAdminUsers).Bind(apis.SkipSuccessActivityLog())
+	g.DELETE("/users/{id}", s.deleteAdminUser)
+	g.GET("/users/{id}/identities/{identity}/subject", s.revealAdminUserIdentity)
 	g.GET("/users/{id}", func(re *core.RequestEvent) error {
 		u, err := re.App.FindRecordById("users", re.Request.PathValue("id"))
 		if err != nil {
 			return re.NotFoundError("用户不存在", nil)
 		}
 		ids := []Identity{}
-		if err = re.App.DB().NewQuery(`SELECT id,user_id,provider,namespace,subject_normalized,verified_at,disabled_at FROM _auth_identities WHERE user_id={:u}`).Bind(dbx.Params{"u": u.Id}).All(&ids); err != nil {
+		if err = re.App.DB().NewQuery(`SELECT id,user_id,provider,namespace,subject_normalized,verified_at,disabled_at FROM _auth_identities WHERE user_id={:u} ORDER BY created_at,id`).Bind(dbx.Params{"u": u.Id}).All(&ids); err != nil {
 			return err
 		}
 		for i := range ids {
@@ -140,7 +144,8 @@ func (s *Service) bindAdmin(e *core.ServeEvent) {
 		if err != nil {
 			return err
 		}
-		return re.JSON(200, map[string]any{"user": UserFromRecord(u), "identities": ids, "devices": devices, "sessions": sessions})
+		return re.JSON(200, map[string]any{"user": UserFromRecord(u), "identities": ids, "devices": devices, "sessions": sessions,
+			"created": u.GetString("created"), "last_login_at": u.GetInt("last_login_at")})
 	})
 	g.PUT("/users/{id}/sync-claims", s.saveSyncClaims)
 	g.POST("/users/{id}/extra", func(re *core.RequestEvent) error {
@@ -248,15 +253,19 @@ func (s *Service) bindAdmin(e *core.ServeEvent) {
 				return err
 			}
 			if req.Status == "disabled" {
-				return s.revoke(tx, u.Id, "")
+				if err := s.revoke(tx, u.Id, ""); err != nil {
+					return err
+				}
 			}
-			return nil
+			return auditAdminUser(tx, "admin.user.status."+req.Status, re.Auth.Id, u.Id)
 		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return fail(re, 404, "USER_NOT_FOUND", "用户不存在")
+		}
 		if err != nil {
 			return err
 		}
-		s.audit(re.App, "admin.user.status", "ok", "admin", re.Request.PathValue("id"), "")
-		return re.JSON(200, map[string]bool{"ok": true})
+		return re.JSON(200, map[string]any{"ok": true, "status": req.Status})
 	})
 	g.POST("/devices/revoke", func(re *core.RequestEvent) error {
 		var req struct {

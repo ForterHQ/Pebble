@@ -46,12 +46,12 @@ void main() {
       200,
     );
   });
-  Pebble open() => Pebble(
+  Pebble open({bool fixtureAuth = false}) => Pebble(
     PebbleOptions(
       baseUrl: Uri.https('device-test.example', '/$runId'),
       environment: PebbleEnvironment.development,
     ),
-    httpClient: transport,
+    httpClient: fixtureAuth ? transport : null,
   );
 
   testWidgets(
@@ -60,10 +60,16 @@ void main() {
       var pebble = open();
       try {
         if (phase != 'verify') {
-          await pebble.auth.loginWithPassword(
-            'device@example.test',
-            'test-password',
-          );
+          final seed = open(fixtureAuth: true);
+          try {
+            await seed.auth.loginWithPassword(
+              'device@example.test',
+              'test-password',
+            );
+          } finally {
+            await seed.close();
+          }
+          expect((await pebble.auth.restoreSession())?.id, runId);
           await pebble.database.replaceSchema(schema);
           await pebble.database.clearCache(discardPending: true);
           await pebble.database.execute(
@@ -95,6 +101,9 @@ void main() {
         ]);
         expect(await pebble.syncEnabled(), false);
         await pebble.database.clearCache(discardPending: true);
+        await pebble.close();
+        pebble = open(fixtureAuth: true);
+        await pebble.auth.restoreSession();
         await pebble.auth.logout();
       } finally {
         await pebble.close();

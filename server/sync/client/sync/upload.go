@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"pebble/server/sync/protocol"
 )
@@ -166,8 +167,9 @@ func loadUpload(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, client string, id int64) (syncproto.Upload, error) {
 	out := syncproto.Upload{ClientID: client}
-	rows, err := q.QueryContext(ctx, `SELECT tx_id,kind,object_type,object_id,data,old_values,metadata FROM pebble_sync_crud
-		WHERE tx_id=COALESCE(NULLIF(?,0),(SELECT MIN(tx_id) FROM pebble_sync_crud)) ORDER BY id`, id)
+	rows, err := q.QueryContext(ctx, `SELECT c.tx_id,c.kind,c.object_type,c.object_id,c.data,c.old_values,c.metadata,s.definition
+		FROM pebble_sync_crud c LEFT JOIN pebble_sync_managed_schema s ON s.name=c.object_type
+		WHERE c.tx_id=COALESCE(NULLIF(?,0),(SELECT MIN(tx_id) FROM pebble_sync_crud)) ORDER BY c.id`, id)
 	if err != nil {
 		return out, err
 	}
@@ -175,13 +177,32 @@ func loadUpload(ctx context.Context, q interface {
 	for rows.Next() {
 		var entry syncproto.Entry
 		var data string
-		var old, metadata sql.NullString
-		if err := rows.Scan(&out.TxID, &entry.Op, &entry.Table, &entry.ID, &data, &old, &metadata); err != nil {
+		var old, metadata, schema sql.NullString
+		if err := rows.Scan(&out.TxID, &entry.Op, &entry.Table, &entry.ID, &data, &old, &metadata, &schema); err != nil {
 			return out, err
 		}
 		if entry.Op != "DELETE" {
 			if err := json.Unmarshal([]byte(data), &entry.Data); err != nil {
 				return out, err
+			}
+		}
+		if schema.Valid && len(entry.Data) != 0 {
+			var table Table
+			if err := json.Unmarshal([]byte(schema.String), &table); err != nil {
+				return out, err
+			}
+			for _, column := range table.Columns {
+				if column.LogicalType != "enum_int_array" && column.LogicalType != "enum_text_array" {
+					continue
+				}
+				if entry.Op == "PUT" && string(entry.Data[column.Name]) == "null" {
+					entry.Data[column.Name] = json.RawMessage("[]")
+					continue
+				}
+				var text string
+				if json.Unmarshal(entry.Data[column.Name], &text) == nil && strings.HasPrefix(text, "[") && json.Valid([]byte(text)) {
+					entry.Data[column.Name] = json.RawMessage(text)
+				}
 			}
 		}
 		if old.Valid {
@@ -201,6 +222,13 @@ func (d *DB) completeUpload(ctx context.Context, request syncproto.Upload, rejec
 		return err
 	}
 	defer tx.Rollback()
+	if err := finishUpload(ctx, tx, request, rejection); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func finishUpload(ctx context.Context, tx *sql.Tx, request syncproto.Upload, rejection string) error {
 	if rejection != "" {
 		raw, err := json.Marshal(request.Entries)
 		if err != nil {
@@ -221,10 +249,8 @@ func (d *DB) completeUpload(ctx context.Context, request syncproto.Upload, rejec
 	if _, err := tx.ExecContext(ctx, "DELETE FROM pebble_sync_transactions WHERE id=?", request.TxID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE pebble_sync_state SET target=-1"); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := tx.ExecContext(ctx, "UPDATE pebble_sync_state SET target=-1")
+	return err
 }
 
 func (d *DB) postCheckpoint(ctx context.Context, transport Transport, client string) error {

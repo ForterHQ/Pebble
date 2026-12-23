@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"pebble/server/sync/protocol"
@@ -426,5 +427,61 @@ func TestStructuredWritesUseManagedTableCapture(t *testing.T) {
 	rows, err = db.QuerySQL(ctx, Statement{SQL: "SELECT id FROM outbox"})
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("insert-only table: %+v, %v", rows, err)
+	}
+}
+
+func TestEnumColumnsUseArraysInUpload(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(filepath.Join(t.TempDir(), "enums.sqlite"), "account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	err = db.ReplaceSchema(ctx, Schema{Tables: []Table{{Name: "todos", Columns: []Column{
+		{Name: "category", Type: "integer", LogicalType: "enum_int"},
+		{Name: "tags", Type: "text", LogicalType: "enum_int_array"},
+		{Name: "keywords", Type: "text", LogicalType: "enum_text_array"},
+		{Name: "ordinary_text", Type: "text"},
+	}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteSQL(ctx, []Statement{
+		{SQL: `INSERT INTO todos(id,category,tags,keywords,ordinary_text) VALUES('a',0,'[0,2]','["001"]','[0,2]')`},
+		{SQL: `INSERT INTO todos(id,category) VALUES('b',0)`},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	upload, err := db.nextUpload(ctx, "client")
+	if err != nil || len(upload.Entries) != 2 {
+		t.Fatalf("invalid upload %+v, %v", upload, err)
+	}
+	first := upload.Entries[0].Data
+	for column, want := range map[string]string{
+		"category": "0", "tags": "[0,2]", "keywords": `["001"]`, "ordinary_text": `"[0,2]"`,
+	} {
+		if got := string(first[column]); got != want {
+			t.Errorf("%s: got %s, want %s", column, got, want)
+		}
+	}
+	if _, exists := upload.Entries[1].Data["tags"]; exists {
+		t.Error("omitted multi-select should use the server default")
+	}
+
+	err = db.ReplaceSchema(ctx, Schema{Tables: []Table{{Name: "todos", Columns: []Column{
+		{Name: "category", Type: "integer", LogicalType: "enum_int"},
+		{Name: "tags", Type: "text", LogicalType: "enum_text_array"},
+		{Name: "keywords", Type: "text", LogicalType: "enum_text_array"},
+		{Name: "ordinary_text", Type: "text"},
+	}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failures, err := db.Failures(ctx)
+	if err != nil || len(failures) != 1 || !strings.Contains(string(failures[0]), "ENUM_SCHEMA_CHANGED") {
+		t.Fatalf("expected the old transaction in failed writes: %s, %v", failures, err)
+	}
+	if pending, err := db.nextUpload(ctx, "client"); err != nil || len(pending.Entries) != 0 {
+		t.Fatalf("old enum writes can still be uploaded: %+v, %v", pending, err)
 	}
 }

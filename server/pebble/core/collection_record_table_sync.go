@@ -124,7 +124,24 @@ func (app *BaseApp) SyncRecordTableSchema(newCollection *Collection, oldCollecti
 			return err
 		}
 
-		return createCollectionIndexes(txApp, newCollection, keptIndexes)
+		if err := createCollectionIndexes(txApp, newCollection, keptIndexes); err != nil {
+			return err
+		}
+		for _, after := range newFields {
+			enum, ok := after.(*SelectField)
+			if !ok {
+				continue
+			}
+			before, _ := oldFields.GetById(after.GetId()).(*SelectField)
+			if before == nil || before.ValueType != enum.ValueType || before.IsMultiple() != enum.IsMultiple() {
+				if txApp.HasTable("_pebble_sync_replica") {
+					_, err := txApp.DB().NewQuery("UPDATE _pebble_sync_replica SET rebuild=1 WHERE id=1").Execute()
+					return err
+				}
+				break
+			}
+		}
+		return nil
 	})
 	if txErr != nil {
 		return txErr
@@ -150,7 +167,11 @@ func normalizeSingleVsMultipleFieldChanges(app App, newCollection *Collection, o
 			// allow to continue even if there is no old field for the cases
 			// when a new field is added and there are already inserted data
 			var isOldMultiple bool
-			if oldField := oldCollection.Fields.GetById(newField.GetId()); oldField != nil {
+			oldField := oldCollection.Fields.GetById(newField.GetId())
+			if _, enum := newField.(*SelectField); enum && oldField == nil {
+				continue // the new column already has the correct definition
+			}
+			if oldField != nil {
 				if mv, ok := oldField.(MultiValuer); ok {
 					isOldMultiple = mv.IsMultiple()
 				}
@@ -161,7 +182,7 @@ func normalizeSingleVsMultipleFieldChanges(app App, newCollection *Collection, o
 				isNewMultiple = mv.IsMultiple()
 			}
 
-			if isOldMultiple == isNewMultiple {
+			if isOldMultiple == isNewMultiple && !selectTypeChanged(oldField, newField) {
 				continue // no change
 			}
 
@@ -207,7 +228,15 @@ func normalizeSingleVsMultipleFieldChanges(app App, newCollection *Collection, o
 
 			var copyQuery *dbx.Query
 
-			if !isOldMultiple && isNewMultiple {
+			if enum, ok := newField.(*SelectField); ok {
+				// Enum schema edits reset data. The product's built-in account
+				// fields retain their existing, unchanged text codes on upgrade.
+				if before, ok := oldField.(*SelectField); ok && before.ValueType == "" &&
+					protectedAccountEnum(newCollection.Name, enum.Name) {
+					copyQuery = txApp.DB().NewQuery(fmt.Sprintf(
+						"UPDATE {{%s}} SET [[%s]]=NULLIF([[%s]], '')", newCollection.Name, originalName, oldTempName))
+				}
+			} else if !isOldMultiple && isNewMultiple {
 				// single -> multiple (convert to array)
 				copyQuery = txApp.DB().NewQuery(fmt.Sprintf(
 					`UPDATE {{%s}} set [[%s]] = (
@@ -216,7 +245,7 @@ func normalizeSingleVsMultipleFieldChanges(app App, newCollection *Collection, o
 								THEN '[]'
 								ELSE (
 									CASE
-										WHEN json_valid([[%s]]) AND json_type([[%s]]) == 'array'
+										WHEN (CASE WHEN json_valid([[%s]]) THEN json_type([[%s]]) END) == 'array'
 										THEN [[%s]]
 										ELSE json_array([[%s]])
 									END
@@ -243,7 +272,7 @@ func normalizeSingleVsMultipleFieldChanges(app App, newCollection *Collection, o
 							THEN ''
 							ELSE (
 								CASE
-									WHEN json_valid([[%s]]) AND json_type([[%s]]) == 'array'
+									WHEN (CASE WHEN json_valid([[%s]]) THEN json_type([[%s]]) END) == 'array'
 									THEN COALESCE(json_extract([[%s]], '$[#-1]'), '')
 									ELSE [[%s]]
 								END
@@ -261,9 +290,10 @@ func normalizeSingleVsMultipleFieldChanges(app App, newCollection *Collection, o
 			}
 
 			// copy the normalized values
-			_, err = copyQuery.Execute()
-			if err != nil {
-				return err
+			if copyQuery != nil {
+				if _, err = copyQuery.Execute(); err != nil {
+					return err
+				}
 			}
 
 			// drop the original column
@@ -295,7 +325,7 @@ func indexesToSync(old, next *Collection, renamed bool) (drop []string, keep map
 		after := next.Fields.GetById(before.GetId())
 		oldMultiple, oldHasMultiple := before.(MultiValuer)
 		newMultiple, newHasMultiple := after.(MultiValuer)
-		if after == nil || before.GetName() != after.GetName() ||
+		if after == nil || before.GetName() != after.GetName() || selectTypeChanged(before, after) ||
 			(oldHasMultiple && oldMultiple.IsMultiple()) != (newHasMultiple && newMultiple.IsMultiple()) {
 			changedColumns = append(changedColumns, regexp.MustCompile(`(?i)\b`+regexp.QuoteMeta(before.GetName())+`\b`))
 		}

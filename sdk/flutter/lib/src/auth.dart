@@ -129,8 +129,8 @@ class OAuthGrant {
 
 typedef OAuthAdapter = Future<OAuthGrant?> Function(OAuthChallenge challenge);
 
-class AuthClient {
-  AuthClient(this._transport, this._store, this._deviceId);
+class AuthEngine {
+  AuthEngine(this._transport, this._store, this._deviceId);
   final Transport _transport;
   final SessionStore _store;
   final Future<String> Function() _deviceId;
@@ -209,12 +209,12 @@ class AuthClient {
   });
 
   Future<Json> _device() async => {
-    'device_id': await _deviceId(),
     'device_platform': Platform.operatingSystem,
     'device_os_version': String.fromCharCodes(
       Platform.operatingSystemVersion.runes.take(60),
     ),
     ..._transport.options.deviceFields,
+    'device_id': await _deviceId(),
   };
 
   Future<Uint8List> _request(
@@ -544,23 +544,6 @@ class AuthClient {
       scope: scope,
     );
   }
-
-  Future<PebbleUser?> signInWithProvider(
-    String provider,
-    OAuthAdapter adapter, {
-    bool binding = false,
-  }) async {
-    final challenge = await prepareOAuth(provider, binding: binding);
-    try {
-      final grant = await adapter(challenge);
-      return grant == null ? null : await completeOAuth(challenge, grant);
-    } finally {
-      await cancelOAuth(challenge);
-    }
-  }
-
-  Future<PebbleUser?> bindProvider(String provider, OAuthAdapter adapter) =>
-      signInWithProvider(provider, adapter, binding: true);
 
   /// Resume a browser authorization after a mobile app link or cold launch.
   Future<PebbleUser?> resumeOAuth(Uri callback, {required Uri redirect}) async {

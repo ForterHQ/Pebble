@@ -57,20 +57,14 @@ class AccountDatabase {
     this._results,
     this._worker,
   ) {
-    _responses.listen(_receive);
-    _results.listen((_) {
-      _responses.close();
-      _results.close();
-      for (final completer in _pending.values) {
-        completer.completeError(StateError('SQLite worker exited'));
-      }
-      _pending.clear();
-      for (final stream in _watches.values) {
-        unawaited(stream.close());
-      }
-      _watches.clear();
-      unawaited(_commits.close());
-    });
+    _responses?.listen(_receive);
+    _results?.listen((_) => _finish());
+  }
+
+  factory AccountDatabase.inProcess(String path, String principal) {
+    final database = AccountDatabase._(null, null, null, null);
+    database._local = _Store(path, principal, database._receive);
+    return database;
   }
 
   static Future<AccountDatabase> open(String path, String principal) async {
@@ -98,10 +92,11 @@ class AccountDatabase {
     }
   }
 
-  final SendPort _commands;
-  final ReceivePort _responses;
-  final ReceivePort _results;
-  final Isolate _worker;
+  final SendPort? _commands;
+  final ReceivePort? _responses;
+  final ReceivePort? _results;
+  final Isolate? _worker;
+  _Store? _local;
   final _pending = <int, Completer<Object?>>{};
   final _watches = <int, StreamController<List<List<DatabaseRow>>>>{};
   final _commits = StreamController<void>.broadcast();
@@ -110,6 +105,29 @@ class AccountDatabase {
 
   Stream<void> get commits => _commits.stream;
 
+  void _finish() {
+    _closed = true;
+    _responses?.close();
+    _results?.close();
+    for (final completer in _pending.values) {
+      completer.completeError(StateError('SQLite worker exited'));
+    }
+    _pending.clear();
+    for (final stream in _watches.values) {
+      unawaited(stream.close());
+    }
+    _watches.clear();
+    unawaited(_commits.close());
+  }
+
+  void _send((String, int, Object?) message) {
+    if (_local case final local?) {
+      _executeDatabaseCommand(local, message, _receive);
+    } else {
+      _commands!.send(message);
+    }
+  }
+
   void _receive(dynamic message) {
     final (String kind, int id, Object? value) =
         message as (String, int, Object?);
@@ -117,8 +135,7 @@ class AccountDatabase {
       case 'result':
         _pending.remove(id)?.complete(value);
       case 'error':
-        final (String code, String error) = value as (String, String);
-        _pending.remove(id)?.completeError(PebbleException(code, error));
+        _pending.remove(id)?.completeError(value as PebbleException);
       case 'rows':
         _watches[id]?.add(
           (value as List<List<DatabaseRow>>)
@@ -144,7 +161,7 @@ class AccountDatabase {
     final id = ++_sequence;
     final result = Completer<Object?>();
     _pending[id] = result;
-    _commands.send((name, id, value));
+    _send((name, id, value));
     return await result.future as T;
   }
 
@@ -170,12 +187,12 @@ class AccountDatabase {
           unawaited(controller.close());
         } else {
           _watches[id] = controller;
-          _commands.send(('watch', id, queries));
+          _send(('watch', id, queries));
         }
       },
       onCancel: () {
         _watches.remove(id);
-        if (!_closed) _commands.send(('unwatch', id, null));
+        if (!_closed) _send(('unwatch', id, null));
       },
     );
     return controller.stream;
@@ -188,7 +205,9 @@ class AccountDatabase {
     try {
       await ending.timeout(const Duration(seconds: 5));
     } finally {
-      _worker.kill();
+      _worker?.kill();
+      _local = null;
+      _finish();
     }
   }
 }
@@ -198,7 +217,7 @@ void _databaseWorker((String, String, SendPort, SendPort) input) {
   final commands = ReceivePort();
   late final _Store store;
   try {
-    store = _Store(path, principal, responses);
+    store = _Store(path, principal, responses.send);
     ready.send(commands.sendPort);
   } catch (error) {
     ready.send(error.toString());
@@ -206,30 +225,37 @@ void _databaseWorker((String, String, SendPort, SendPort) input) {
     return;
   }
   commands.listen((message) {
-    final (String name, int id, Object? argument) =
-        message as (String, int, Object?);
-    try {
-      if (name == 'watch') {
-        store.watch(id, argument as List<DatabaseSql>);
-      } else if (name == 'unwatch') {
-        store.watches.remove(id);
-      } else {
-        final result = store.run(name, argument);
-        responses.send(('result', id, result));
-        if (name == 'close') commands.close();
-      }
-    } catch (error) {
-      if (name == 'watch') {
-        responses.send(('watchFailed', id, error.toString()));
-      } else {
-        responses.send((
-          'error',
-          id,
-          error is PebbleException
-              ? (error.code, error.message)
-              : ('SQLITE', error.toString()),
-        ));
-      }
-    }
+    final command = message as (String, int, Object?);
+    _executeDatabaseCommand(store, command, responses.send);
+    if (command.$1 == 'close') commands.close();
   });
+}
+
+void _executeDatabaseCommand(
+  _Store store,
+  (String, int, Object?) command,
+  void Function(Object?) respond,
+) {
+  final (name, id, argument) = command;
+  try {
+    if (name == 'watch') {
+      store.watch(id, argument as List<DatabaseSql>);
+    } else if (name == 'unwatch') {
+      store.watches.remove(id);
+    } else {
+      respond(('result', id, store.run(name, argument)));
+    }
+  } catch (error) {
+    if (name == 'watch') {
+      respond(('watchFailed', id, error.toString()));
+    } else {
+      respond((
+        'error',
+        id,
+        error is PebbleException
+            ? error
+            : PebbleException('SQLITE', error.toString()),
+      ));
+    }
+  }
 }

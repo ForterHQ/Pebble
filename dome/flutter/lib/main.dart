@@ -309,7 +309,6 @@ class TodoPage extends StatefulWidget {
 
 class _TodoPageState extends State<TodoPage> {
   late final Future<void> _initialize;
-  final _subscriptions = <SyncSubscription>[];
   late final Stream<List<DatabaseRow>> _todos;
   late final Stream<List<DatabaseRow>> _tags;
   late final Stream<DatabaseSyncStatus> _status;
@@ -331,22 +330,6 @@ class _TodoPageState extends State<TodoPage> {
 
   Future<void> _setup() async {
     await pebble.database.replaceSchema(_schema);
-    for (final name in ['todos', 'tags']) {
-      final handle = await pebble.subscribe(StreamSelection(name: name));
-      if (mounted) {
-        _subscriptions.add(handle);
-      } else {
-        await handle.unsubscribe();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    for (final subscription in _subscriptions) {
-      unawaited(subscription.unsubscribe());
-    }
-    super.dispose();
   }
 
   Future<void> _run(Future<void> Function() operation) async {
@@ -566,7 +549,17 @@ class _TodoPageState extends State<TodoPage> {
                             ? '同步已连接'
                             : '等待同步连接',
                       ),
-                      subtitle: Text('${sync?.queuedTransactions ?? 0} 笔待上传'),
+                      subtitle: Text(
+                        [
+                          '${sync?.queuedTransactions ?? 0} 笔待上传',
+                          if ((sync?.failedTransactions ?? 0) > 0)
+                            '${sync!.failedTransactions} 笔失败，查看同步失败',
+                          if (sync?.uploadError case final String error)
+                            '上传错误：$error',
+                          if (sync?.downloadError case final String error)
+                            '下载错误：$error',
+                        ].join('\n'),
+                      ),
                       value: enabled,
                       onChanged: (value) =>
                           _run(() => pebble.setSyncEnabled(value)),

@@ -1,3 +1,6 @@
+import { recordSearchFields } from "@/collections/collectionFields";
+import { enumLabel } from "@/fields/select/options";
+
 window.app = window.app || {};
 window.app.components = window.app.components || {};
 
@@ -33,6 +36,15 @@ window.app.components.recordsSearchbar = function(propsArg = {}) {
     });
 
     const watchers = app.utils.extendStore(props, propsArg);
+    const enumFilters = () =>
+        (props.collection?.fields ?? [])
+            .filter((field) => field.type === "select" && !field.hidden)
+            .flatMap((field) =>
+                (field.options ?? []).map(({ code }) => ({
+                    label: `${field.name} · ${enumLabel(field, code)}`,
+                    value: app.pb.filter(`${field.name}${field.maxSelect > 1 ? ":each ?=" : " ="} {:code}`, { code }),
+                }))
+            );
 
     return t.div(
         {
@@ -58,5 +70,21 @@ window.app.components.recordsSearchbar = function(propsArg = {}) {
             },
             onsubmit: props.onsubmit,
         }),
+        () => {
+            const options = enumFilters();
+            if (!options.length) return null;
+            return app.components.select({
+                disabled: () => props.disabled,
+                className: "records-enum-filter",
+                placeholder: "选项筛选",
+                options,
+                value: [],
+                onchange: ([choice]) => {
+                    if (!choice) return;
+                    const current = app.utils.normalizeSearchFilter(props.value, recordSearchFields(props.collection));
+                    props.onsubmit(current ? `(${current}) && (${choice.value})` : choice.value);
+                },
+            });
+        },
     );
 };

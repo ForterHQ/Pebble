@@ -9,20 +9,25 @@ window.app.modals = window.app.modals || {};
  * app.modals.openFilePreview(url)
  * ```
  *
- * @param {string|Promise|Function} urlOrFactory
+ * @param {string|Promise|Function} urlOrFactory URL or image Blob source.
+ * @param {string} filename Required when previewing a Blob.
  */
-window.app.modals.openFilePreview = function(urlOrFactory) {
-    const modal = filePreviewModal(urlOrFactory);
+window.app.modals.openFilePreview = function(urlOrFactory, filename = "") {
+    const modal = filePreviewModal(urlOrFactory, filename);
 
     document.body.appendChild(modal);
 
     app.modals.open(modal);
 };
 
-function filePreviewModal(urlOrFactory) {
+function filePreviewModal(urlOrFactory, filename) {
+    const controller = new AbortController();
+    let imageURL;
     const data = store({
         url: "",
+        error: "",
         get filename() {
+            if (filename) return filename;
             const url = data.url;
             const queryParamsIdx = url.indexOf("?");
 
@@ -38,23 +43,34 @@ function filePreviewModal(urlOrFactory) {
 
         try {
             if (typeof urlOrFactory == "function") {
-                url = await urlOrFactory();
+                url = await urlOrFactory(controller.signal);
             } else {
                 // string or Promise
                 url = await urlOrFactory;
             }
         } catch (err) {
-            if (!err.isAbort) {
-                console.warn("resolveUrlOrFactory file preview failure:", err);
-            }
+            if (!controller.signal.aborted) data.error = err?.message || "无法加载此文件。";
+            return "";
         }
 
+        if (controller.signal.aborted) return "";
+
+        if (url instanceof Blob) {
+            imageURL = URL.createObjectURL(url);
+            url = imageURL;
+        }
         data.url = url;
+        data.error = url ? "" : "无法加载此文件。";
 
         return url;
     }
 
-    async function openInNewTab() {
+    async function openFile() {
+        if (imageURL) {
+            app.utils.download(imageURL, data.filename);
+            return;
+        }
+
         // resolve again because it may have expired
         let url = await resolveUrlOrFactory();
         if (!url) {
@@ -72,18 +88,22 @@ function filePreviewModal(urlOrFactory) {
                 resolveUrlOrFactory();
             },
             onafterclose: (el) => {
+                controller.abort();
+                if (imageURL) URL.revokeObjectURL(imageURL);
                 el.remove();
             },
         },
         t.div({ className: "modal-content" }, () => {
+            if (data.error) return t.p({ role: "alert" }, data.error);
             if (!data.url) {
                 return t.span({ className: "loader" });
             }
 
-            if (data.fileType == "image") {
+            if (imageURL || data.fileType === "image") {
                 return t.img({
                     src: () => data.url,
                     alt: () => `预览 ${data.filename}`,
+                    onerror: () => data.error = "无法显示此图片。",
                 });
             }
 
@@ -101,8 +121,10 @@ function filePreviewModal(urlOrFactory) {
                 {
                     type: "button",
                     className: "link-hint filename-link",
-                    ariaDescription: app.attrs.tooltip("在新标签页中打开"),
-                    onclick: () => openInNewTab(),
+                    ariaDescription: () =>
+                        app.attrs.tooltip(data.url.startsWith("blob:") ? "下载原图" : "在新标签页中打开"),
+                    disabled: () => !data.url || !!data.error,
+                    onclick: openFile,
                 },
                 t.span({ className: "txt" }, () => data.filename),
             ),

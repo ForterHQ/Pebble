@@ -19,6 +19,15 @@
             .header-select {
                 max-width: 150px;
             }
+            .field-select-choices-input,
+            .collections-select {
+                flex: 0 0 clamp(200px, 42cqi, 24rem);
+                min-width: 0;
+                max-width: none;
+            }
+            :is(.field-select-choices-input, .collections-select) + .single-multiple-select {
+                flex: 0 0 clamp(5rem, 12cqi, 7rem);
+            }
             /* auto delimiter */
             > * {
                 position: relative;
@@ -84,6 +93,12 @@
                         content: none;
                         display: none;
                     }
+                }
+                .field-select-choices-input,
+                .collections-select,
+                :is(.field-select-choices-input, .collections-select) + .single-multiple-select {
+                    flex-basis: auto;
+                    width: 100%;
                 }
             }
         }
@@ -155,11 +170,6 @@
             }
         }
     }
-}
-
-.header-select.field-select-choices-input,
-.header-select.collections-select {
-    min-width: 200px;
 }
 
 .record-field-view {
@@ -236,21 +246,6 @@
 .more-marker {
     align-self: flex-end;
     color: var(--surfaceTxtHintColor);
-}
-
-.field-type-select {
-    .field-select-choices-input {
-        > input {
-            font-size: var(--smFontSize);
-        }
-    }
-    .field-select-choices-dropdown {
-        max-height: 400px;
-        textarea {
-            font-size: var(--smFontSize);
-            max-height: 300px;
-        }
-    }
 }
 
 .field-type-select,

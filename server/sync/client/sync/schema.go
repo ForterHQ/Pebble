@@ -26,8 +26,9 @@ type Table struct {
 }
 
 type Column struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	LogicalType string `json:"logical_type,omitempty"`
 }
 
 type Index struct {
@@ -75,6 +76,9 @@ func (t Table) indexName(index Index) string {
 // ReplaceSchema applies one schema change in the same SQLite transaction as
 // the data migration and raw table mapping changes.
 func (d *DB) ReplaceSchema(ctx context.Context, schema Schema) error {
+	d.upload.Lock()
+	defer d.upload.Unlock()
+
 	tx, err := d.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -133,6 +137,11 @@ func replaceManagedTables(ctx context.Context, tx *sql.Tx, tables []Table) error
 		after, exists := next[before.Name]
 		if exists && reflect.DeepEqual(before, after) {
 			continue
+		}
+		if exists {
+			if err := rejectChangedEnumWrites(ctx, tx, before, after); err != nil {
+				return err
+			}
 		}
 		if err := before.dropPresentation(ctx, tx); err != nil {
 			return err
@@ -210,6 +219,57 @@ func replaceManagedTables(ctx context.Context, tx *sql.Tx, tables []Table) error
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO pebble_sync_managed_schema VALUES (?,?)", table.Name, string(raw)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Reusing an old queued value against a new enum could change its meaning.
+func rejectChangedEnumWrites(ctx context.Context, tx *sql.Tx, before, after Table) error {
+	previous := make(map[string]string, len(before.Columns))
+	for _, column := range before.Columns {
+		previous[column.Name] = column.LogicalType
+	}
+	var changed []string
+	for _, column := range after.Columns {
+		old, exists := previous[column.Name]
+		if exists && old != column.LogicalType &&
+			(strings.HasPrefix(old, "enum_") || strings.HasPrefix(column.LogicalType, "enum_")) {
+			changed = append(changed, column.Name)
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	keys, err := json.Marshal(changed)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT c.tx_id FROM pebble_sync_crud c
+		JOIN json_each(c.data) item WHERE c.object_type=? AND item.key IN (SELECT value FROM json_each(?))`, before.Name, string(keys))
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		request, err := loadUpload(ctx, tx, "", id)
+		if err != nil {
+			return err
+		}
+		if err := finishUpload(ctx, tx, request, `{"code":"ENUM_SCHEMA_CHANGED","message":"枚举字段类型已变更，请重新提交这笔离线写入"}`); err != nil {
 			return err
 		}
 	}

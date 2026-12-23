@@ -12,7 +12,7 @@ const semaphore = {
 function semaphoreAdd(fn) {
     semaphore.pending.add(fn);
 
-    if (semaphore.processing.size <= semaphore.max) {
+    if (semaphore.processing.size < semaphore.max) {
         semaphoreProcess();
     }
 
@@ -65,14 +65,13 @@ window.app.components.recordFileThumb = function(propsArg = {}) {
 
     const data = store({
         isPreviewLoading: false,
-        previewToken: "",
+        failedFilename: "",
         get fileType() {
             return app.utils.getFileType(props.filename);
         },
         get hasPreview() {
             return ["image", "audio", "video"].includes(data.fileType) || props.filename.endsWith(".pdf");
         },
-        previewURL: undefined,
     });
 
     return t.button(
@@ -87,6 +86,12 @@ window.app.components.recordFileThumb = function(propsArg = {}) {
             title: () => (data.hasPreview ? "预览" : "下载") + " " + props.filename,
             onclick: async (e) => {
                 e.stopPropagation();
+
+                if (data.fileType === "image") {
+                    const { record, filename } = props;
+                    app.modals.openFilePreview(signal => app.fetchRecordImage(record, filename, { signal }), filename);
+                    return;
+                }
 
                 async function resolveURL() {
                     const token = await app.getFileToken(props.record.collectionId);
@@ -105,46 +110,53 @@ window.app.components.recordFileThumb = function(propsArg = {}) {
             },
         },
         () => {
-            if (data.fileType == "image") {
-                const img = t.img({
-                    draggable: false,
-                    alt: () => "缩略图：" + props.filename,
-                    src: () => data.previewURL,
-                    onerror: (err) => {
-                        console.warn("[recordFileThumb] load err:", err);
-                        data.isPreviewLoading = false;
-                        img?._semaphoreRelease?.();
-                    },
-                    onload: () => {
-                        data.isPreviewLoading = false;
-                        img?._semaphoreRelease?.();
-                    },
-                    onmount: (el) => {
-                        data.isPreviewLoading = true;
-
-                        el._semaphoreRelease = semaphoreAdd(async () => {
-                            try {
-                                data.previewToken = await app.getFileToken(props.record.collectionId);
-
-                                data.previewURL = app.pb.files.getURL(props.record, props.filename, {
-                                    thumb: "100x100",
-                                    token: data.previewToken,
-                                });
-                            } catch (err) {
-                                console.warn(err);
-                            }
-                        });
-                    },
-                    onunmount: (el) => {
-                        data.isPreviewLoading = false;
-                        el._semaphoreRelease?.();
-                    },
-                });
-
-                return img;
+            const { filename, record } = props;
+            if (data.fileType !== "image" || data.failedFilename === filename) {
+                return t.i({ className: app.utils.fileTypeIcons[data.fileType] || "ri-file-line", ariaHidden: true });
             }
 
-            return t.i({ className: app.utils.fileTypeIcons[data.fileType] || "ri-file-line", ariaHidden: true });
+            const controller = new AbortController();
+            let imageURL;
+            let release;
+
+            function finish() {
+                data.isPreviewLoading = false;
+                release?.();
+                release = undefined;
+            }
+
+            function showUnavailable() {
+                finish();
+                data.failedFilename = filename;
+            }
+
+            return t.img({
+                draggable: false,
+                alt: "",
+                onerror: showUnavailable,
+                onload: finish,
+                onmount: el => {
+                    data.isPreviewLoading = true;
+                    release = semaphoreAdd(async () => {
+                        try {
+                            const image = await app.fetchRecordImage(record, filename, {
+                                thumb: "100x100",
+                                signal: controller.signal,
+                            });
+                            if (controller.signal.aborted) return;
+                            imageURL = URL.createObjectURL(image);
+                            el.src = imageURL;
+                        } catch {
+                            if (!controller.signal.aborted) showUnavailable();
+                        }
+                    });
+                },
+                onunmount: () => {
+                    controller.abort();
+                    if (imageURL) URL.revokeObjectURL(imageURL);
+                    finish();
+                },
+            });
         },
     );
 };

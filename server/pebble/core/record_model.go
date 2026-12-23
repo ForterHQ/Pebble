@@ -492,7 +492,9 @@ func newRecordFromNullStringMap(collection *Collection, data dbx.NullStringMap) 
 		var value any
 		var err error
 
-		if ok && nullString.Valid {
+		if enum, isEnum := field.(*SelectField); ok && nullString.Valid && isEnum {
+			value, err = enum.prepareStoredValue(nullString.String)
+		} else if ok && nullString.Valid {
 			value, err = field.PrepareValue(record, nullString.String)
 		} else {
 			value, err = field.PrepareValue(record, nil)
@@ -1478,10 +1480,28 @@ func onRecordSaveExecute(e *RecordEvent) error {
 var ErrRecordReferenced = errors.New("record is still referenced")
 
 type restrictRecordDeleteKey struct{}
+type preventRecordCascadeKey struct{}
+
+type RecordDeleteReferenceError struct {
+	Collection string
+	Field      string
+}
+
+func (err *RecordDeleteReferenceError) Error() string {
+	return fmt.Sprintf("%s: %s.%s", ErrRecordReferenced, err.Collection, err.Field)
+}
+
+func (err *RecordDeleteReferenceError) Unwrap() error { return ErrRecordReferenced }
 
 // DeleteRecordWithoutReferenceChanges deletes record only when related records can be left intact.
 func DeleteRecordWithoutReferenceChanges(ctx context.Context, app App, record *Record) error {
 	return app.DeleteWithContext(context.WithValue(ctx, restrictRecordDeleteKey{}, true), record)
+}
+
+// DeleteRecordWithoutCascade clears optional references and rejects deletion
+// if a related record would have to be deleted or lose a required reference.
+func DeleteRecordWithoutCascade(ctx context.Context, app App, record *Record) error {
+	return app.DeleteWithContext(context.WithValue(ctx, preventRecordCascadeKey{}, true), record)
 }
 
 func onRecordDeleteExecute(e *RecordEvent) error {
@@ -1524,7 +1544,8 @@ func onRecordDeleteExecute(e *RecordEvent) error {
 			return err
 		}
 
-		return cascadeRecordDelete(txApp, e.Record, refs)
+		preventCascade, _ := e.Context.Value(preventRecordCascadeKey{}).(bool)
+		return cascadeRecordDelete(txApp, e.Record, refs, preventCascade)
 	})
 	e.App = originalApp
 
@@ -1534,7 +1555,7 @@ func onRecordDeleteExecute(e *RecordEvent) error {
 // cascadeRecordDelete triggers cascade deletion for the provided references.
 //
 // NB! This method is expected to be called from inside of a transaction.
-func cascadeRecordDelete(app App, mainRecord *Record, refs map[*Collection][]Field) error {
+func cascadeRecordDelete(app App, mainRecord *Record, refs map[*Collection][]Field, preventCascade bool) error {
 	// Sort the refs keys to ensure that the cascade events firing order is always the same.
 	// This is not necessary for the operation to function correctly but it helps having deterministic output during testing.
 	sortedRefKeys := make([]*Collection, 0, len(refs))
@@ -1568,7 +1589,7 @@ func cascadeRecordDelete(app App, mainRecord *Record, refs map[*Collection][]Fie
 					break
 				}
 
-				err := deleteRefRecords(app, mainRecord, rows, field)
+				err := deleteRefRecords(app, mainRecord, rows, field, preventCascade)
 				if err != nil {
 					return err
 				}
@@ -1614,7 +1635,7 @@ func recordReferenceQuery(app App, refCollection *Collection, field Field, recor
 // just unset the record id from any relation field values (if they are not required).
 //
 // NB! This method is expected to be called from inside of a transaction.
-func deleteRefRecords(app App, mainRecord *Record, refRecords []*Record, field Field) error {
+func deleteRefRecords(app App, mainRecord *Record, refRecords []*Record, field Field, preventCascade bool) error {
 	relField, _ := field.(*RelationField)
 	if relField == nil {
 		return errors.New("only RelationField is supported at the moment, got " + field.Type())
@@ -1629,6 +1650,10 @@ func deleteRefRecords(app App, mainRecord *Record, refRecords []*Record, field F
 				ids = append(ids[:i], ids[i+1:]...)
 				break
 			}
+		}
+
+		if preventCascade && len(ids) == 0 && (relField.CascadeDelete || relField.Required) {
+			return &RecordDeleteReferenceError{Collection: refRecord.Collection().Name, Field: relField.Name}
 		}
 
 		// cascade delete the reference

@@ -52,7 +52,7 @@ window.app.modals.openCollectionChangesConfirmation = async function(
 
             return newCollection?.fields?.filter?.((newField) => {
                 const oldField = oldCollection?.fields?.find?.((f) => f.id == newField.id);
-                if (!oldField || typeof oldField.maxSelect == "undefined") {
+                if (!oldField || newField.type === "select" || typeof oldField.maxSelect == "undefined") {
                     return false;
                 }
 
@@ -61,6 +61,21 @@ window.app.modals.openCollectionChangesConfirmation = async function(
                 const newMaxSelect = newField.maxSelect || 1;
 
                 return oldMaxSelect > 1 && newMaxSelect == 1;
+            }) || [];
+        },
+        get resetSelectFields() {
+            if (data.isNewCollectionView) {
+                return [];
+            }
+
+            return newCollection?.fields?.filter((field) => {
+                if (field.type !== "select" || !field.id || field[toDeleteProp]) {
+                    return false;
+                }
+                const old = oldCollection?.fields?.find((previous) => previous.id === field.id);
+                return old?.type === "select" && (
+                    old.valueType !== field.valueType || (old.maxSelect > 1) !== (field.maxSelect > 1)
+                );
             }) || [];
         },
         get changedRules() {
@@ -98,6 +113,7 @@ window.app.modals.openCollectionChangesConfirmation = async function(
                 || data.renamedFields.length
                 || data.deletedFields.length
                 || data.multipleToSingleFields.length
+                || data.resetSelectFields.length
                 || data.changedRules.length
                 || data.conflictingOIDCProviders.length
             );
@@ -264,6 +280,19 @@ window.app.modals.openCollectionChangesConfirmation = async function(
                     },
                 );
             },
+            () =>
+                data.resetSelectFields.length
+                    ? t.ul(
+                        { className: "collection-changes-list" },
+                        data.resetSelectFields.map((field) =>
+                            t.li(
+                                { className: "list-item" },
+                                "清空所有已有记录在此字段中的值 ",
+                                t.strong({ className: "label danger" }, field.name || field.id),
+                            )
+                        ),
+                    )
+                    : null,
             // API rule changes
             () => {
                 if (!data.changedRules.length) {

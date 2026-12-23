@@ -278,3 +278,54 @@ streams:
 		t.Fatalf("config activation: %+v version %d", current, version)
 	}
 }
+
+func TestEnumArraysUseTypedDownloadProjection(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "enums.db")
+	writer, err := tursodb.Connect(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	db, err := tursodb.OpenInternal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for _, statement := range []string{
+		`CREATE TABLE _collections (name TEXT, fields TEXT)`,
+		`INSERT INTO _collections VALUES ('tasks','[{"name":"tags","type":"select","valueType":"int","maxSelect":3}]')`,
+		`CREATE TABLE tasks (id TEXT PRIMARY KEY, category INTEGER, tags TEXT, ordinary TEXT)`,
+	} {
+		if _, err := writer.NewQuery(statement).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	columns, err := tableColumns(ctx, tx, "tasks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := streams.Compile([]byte("version: 1\nstreams:\n  tasks:\n    auto_subscribe: true\n    query: SELECT id, category, tags AS codes, ordinary FROM tasks\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection := plan.Tables["tasks"][0].Projection("tasks", columns)
+	rows, err := projection.Evaluate(ctx, []any{"t1", int64(0), "[0,2]", "[0,2]", int64(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatalf("expected projected row: %v", rows.Err())
+	}
+	_, _, data, err := projection.Scan(rows)
+	if err != nil || data != `{"category":0,"codes":[0,2],"id":"t1","ordinary":"[0,2]"}` {
+		t.Fatalf("got %+v, %v", data, err)
+	}
+}

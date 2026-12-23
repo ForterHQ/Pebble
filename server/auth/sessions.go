@@ -160,6 +160,17 @@ func (s *Service) issue(app core.App, u *core.Record, identity string, device De
 	return s.issueForDevice(app, u, identity, deviceID)
 }
 
+func (s *Service) login(app core.App, u *core.Record, identity string, device DeviceInfo, ip, userAgent string) (Credentials, error) {
+	result, err := s.issue(app, u, identity, device, ip, userAgent)
+	if err != nil {
+		return Credentials{}, err
+	}
+	// Login metadata is separate from the user's profile modification time.
+	_, err = app.DB().NewQuery(`UPDATE users SET last_login_at={:now}, last_login_identity_id={:identity} WHERE id={:id}`).
+		Bind(dbx.Params{"now": time.Now().Unix(), "identity": identity, "id": u.Id}).Execute()
+	return result, err
+}
+
 func (s *Service) issueForDevice(app core.App, u *core.Record, identity, deviceID string) (Credentials, error) {
 	p, err := s.policy(app)
 	if err != nil {

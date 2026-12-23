@@ -77,7 +77,16 @@ type NonNullScalar = Exclude<Scalar, null>;
 type FieldValue<Value> = Extract<Value, NonNullScalar> extends never ? string : Extract<Value, NonNullScalar>;
 type TextKey<Read> = { [K in Key<Read>]: string extends Read[K] ? K : never }[Key<Read>];
 
+type ArrayValue<Value> = Value extends readonly (infer Item)[] ? Extract<Item, string | number> : never;
+type ArrayKey<Read> = { [K in Key<Read>]: ArrayValue<Read[K]> extends never ? never : K }[Key<Read>];
+
 interface Comparisons<Read extends object, Result> {
+    /** 多选枚举包含指定的编码。 */
+    has<K extends ArrayKey<Read>>(field: K, value: ArrayValue<Read[K]>): Result;
+    /** 多选枚举包含任一个编码。 */
+    hasAny<K extends ArrayKey<Read>>(field: K, values: readonly ArrayValue<Read[K]>[]): Result;
+    /** 多选枚举包含全部编码。 */
+    hasAll<K extends ArrayKey<Read>>(field: K, values: readonly ArrayValue<Read[K]>[]): Result;
     eq<K extends Key<Read>>(field: K, value: FieldValue<Read[K]> | null): Result;
     neq<K extends Key<Read>>(field: K, value: FieldValue<Read[K]> | null): Result;
     in<K extends Key<Read>>(field: K, values: readonly FieldValue<Read[K]>[]): Result;

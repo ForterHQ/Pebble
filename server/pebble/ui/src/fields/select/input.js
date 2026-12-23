@@ -1,3 +1,5 @@
+import { enumLabel, enumValues } from "./options";
+
 // {
 //     collection: undefined,
 //     originalRecord: undefined,
@@ -22,16 +24,17 @@ export function input(props) {
                 max: () => props.field.maxSelect || 1,
                 required: () => props.field.required,
                 options: () => {
-                    return props.field.values.map((v) => {
-                        return { value: v };
-                    });
+                    return (props.field.options ?? []).map(({ code }) => ({
+                        value: code,
+                        label: enumLabel(props.field, code),
+                    }));
                 },
                 value: () => {
-                    return app.utils.toArray(props.record[props.field.name]);
+                    return enumValues(props.record[props.field.name]);
                 },
                 onchange: (opts) => {
                     if (props.field.maxSelect <= 1) {
-                        props.record[props.field.name] = opts?.[0]?.value || "";
+                        props.record[props.field.name] = opts?.[0]?.value ?? null;
                         return;
                     }
 

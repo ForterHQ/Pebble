@@ -87,6 +87,7 @@ extension _Replication on _Store {
     final write = checkpoint['accepted_write'] == null
         ? null
         : _wireInt(checkpoint['accepted_write']);
+    final cutoff = checkpoint['local_write_cutoff'] as int?;
     final invalid = <String>[];
     final result = transaction(() {
       final covered = buckets
@@ -140,21 +141,27 @@ extension _Replication on _Store {
         db.execute('UPDATE pebble_meta SET seen=max(seen,?)', [write]);
       }
       final meta = db.select('SELECT * FROM pebble_meta').single;
-      final queued = db
-          .select(
-            "SELECT 1 FROM pebble_transactions WHERE state='queued' LIMIT 1",
-          )
-          .isNotEmpty;
+      final firstQueued =
+          db
+                  .select(
+                    "SELECT min(id) AS id FROM pebble_transactions WHERE state='queued'",
+                  )
+                  .single['id']
+              as int?;
       final blocked =
-          queued ||
+          firstQueued != null ||
           meta['needs_write'] == 1 ||
           (meta['target'] as int) > (meta['seen'] as int);
       final zeroOnly =
           priority == null &&
           covered.isNotEmpty &&
           covered.every((b) => b['priority'] == 0);
-      if (blocked && priority != 0 && !zeroOnly) return {'published': false};
-      final full = priority == null && !blocked;
+      final fenceReady =
+          cutoff != null && (firstQueued == null || firstQueued > cutoff);
+      final full = priority == null && (!blocked || fenceReady);
+      if (!full && blocked && priority != 0 && !zeroOnly) {
+        return {'published': false};
+      }
       final touched = <(String, String)>{};
       void collect(String sql, [List<Object?> args = const []]) {
         for (final row in db.select(sql, args)) {
@@ -209,11 +216,16 @@ extension _Replication on _Store {
           );
           db.execute('DELETE FROM pebble_visible WHERE bucket=?', [name]);
         }
+        // A manual checkpoint only covers its captured range. Later writes
+        // must keep their optimistic overlays until their own acknowledgement.
+        final uploaded = !blocked
+            ? "state='uploaded'"
+            : "state='uploaded' AND id<=$cutoff";
         collect('''
           SELECT json_extract(item,'\$.collection') AS collection,json_extract(item,'\$.row_id') AS row_id
-          FROM pebble_entries e JOIN pebble_transactions t ON t.id=e.tx WHERE t.state='uploaded'
+          FROM pebble_entries e WHERE e.tx IN (SELECT id FROM pebble_transactions WHERE $uploaded)
         ''');
-        db.execute("DELETE FROM pebble_transactions WHERE state='uploaded'");
+        db.execute('DELETE FROM pebble_transactions WHERE $uploaded');
         db.execute(
           'UPDATE pebble_meta SET revision=?,applied=max(applied,coalesce(?,0))',
           [revision, write],
@@ -473,16 +485,21 @@ extension _Replication on _Store {
 
   Json status() {
     final meta = db.select('SELECT * FROM pebble_meta').single;
+    final pending = db.select('''
+      SELECT min(id) AS first, max(id) AS last,
+        min(CASE WHEN state='queued' THEN id END) AS first_queued,
+        count(CASE WHEN state='queued' THEN 1 END) AS queued
+      FROM pebble_transactions
+    ''').single;
     return {
       ...meta,
       'enabled':
           db.select('SELECT enabled FROM pebble_identity').single['enabled'] ==
           1,
-      'queued': db
-          .select(
-            "SELECT count(*) AS count FROM pebble_transactions WHERE state='queued'",
-          )
-          .single['count'],
+      'queued': pending['queued'],
+      'first_queued': pending['first_queued'],
+      'first_pending': pending['first'],
+      'last_pending': pending['last'],
       'failed': db
           .select('SELECT count(*) AS count FROM pebble_failures')
           .single['count'],
@@ -501,6 +518,19 @@ extension _Replication on _Store {
           )
           .map((r) => <String, Object?>{...r})
           .toList(),
+    };
+  }
+
+  Json? firstFailure((int, int) range) {
+    final rows = db.select(
+      'SELECT tx,error FROM pebble_failures WHERE tx BETWEEN ? AND ? ORDER BY tx LIMIT 1',
+      [range.$1, range.$2],
+    );
+    if (rows.isEmpty) return null;
+    final row = rows.single;
+    return {
+      'transaction': row['tx'],
+      'error': jsonDecode(row['error'] as String),
     };
   }
 

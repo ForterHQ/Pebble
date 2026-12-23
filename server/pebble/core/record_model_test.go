@@ -1222,7 +1222,7 @@ func TestRecordDBExport(t *testing.T) {
 
 	f1 := &core.TextField{Name: "field1"}
 	f2 := &core.FileField{Name: "field2", MaxSelect: 1, MaxSize: 1}
-	f3 := &core.SelectField{Name: "field3", MaxSelect: 2, Values: []string{"test1", "test2", "test3"}}
+	f3 := &core.SelectField{Name: "field3", MaxSelect: 2, ValueType: core.SelectTypeText, Options: []core.SelectOption{{Code: "test1"}, {Code: "test2"}, {Code: "test3"}}}
 	f4 := &core.RelationField{Name: "field4", MaxSelect: 2}
 
 	colBase := core.NewBaseCollection("test_base")
@@ -1370,7 +1370,7 @@ func TestRecordPublicExportAndMarshalJSON(t *testing.T) {
 
 	f1 := &core.TextField{Name: "field1"}
 	f2 := &core.FileField{Name: "field2", MaxSelect: 1, MaxSize: 1}
-	f3 := &core.SelectField{Name: "field3", MaxSelect: 2, Values: []string{"test1", "test2", "test3"}}
+	f3 := &core.SelectField{Name: "field3", MaxSelect: 2, ValueType: core.SelectTypeText, Options: []core.SelectOption{{Code: "test1"}, {Code: "test2"}, {Code: "test3"}}}
 	f4 := &core.TextField{Name: "field4", Hidden: true}
 	f5 := &core.TextField{Name: "field5", Hidden: true}
 
@@ -2280,11 +2280,13 @@ func TestRecordDelete(t *testing.T) {
 	}
 	// ensure that the json rel fields were prefixed
 	joinedQueries := strings.Join(calledQueries, " ")
-	expectedRelManyPart := "SELECT `demo1`.* FROM `demo1` WHERE EXISTS (SELECT 1 FROM json_each(CASE WHEN iif(json_valid([[demo1.rel_many]]), json_type([[demo1.rel_many]])='array', FALSE) THEN [[demo1.rel_many]] ELSE json_array([[demo1.rel_many]]) END) {{__je__}} WHERE [[__je__.value]]='"
+	db := app.NonconcurrentDB().(*dbx.DB)
+	quotedDemo := db.QuoteTableName("demo1")
+	expectedRelManyPart := fmt.Sprintf("SELECT %s.* FROM %s WHERE EXISTS (SELECT 1 FROM json_each(CASE WHEN iif(json_valid([[demo1.rel_many]]), json_type([[demo1.rel_many]])='array', FALSE) THEN [[demo1.rel_many]] ELSE json_array([[demo1.rel_many]]) END) {{__je__}} WHERE [[__je__.value]]='", quotedDemo, quotedDemo)
 	if !strings.Contains(joinedQueries, expectedRelManyPart) {
 		t.Fatalf("(rec3) Expected the cascade delete to call the query \n%v, got \n%v", expectedRelManyPart, calledQueries)
 	}
-	expectedRelOnePart := "SELECT `demo1`.* FROM `demo1` WHERE (`demo1`.`rel_one`='"
+	expectedRelOnePart := fmt.Sprintf("SELECT %s.* FROM %s WHERE (%s='", quotedDemo, quotedDemo, db.QuoteColumnName("demo1.rel_one"))
 	if !strings.Contains(joinedQueries, expectedRelOnePart) {
 		t.Fatalf("(rec3) Expected the cascade delete to call the query \n%v, got \n%v", expectedRelOnePart, calledQueries)
 	}

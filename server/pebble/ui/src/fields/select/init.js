@@ -1,3 +1,4 @@
+import "./style.css";
 import { input } from "./input";
 import { settings } from "./settings";
 import { view } from "./view";
@@ -15,8 +16,8 @@ window.app.fieldTypes.select = {
     },
     dummyData: (f, forSubmit = false) => {
         if (f.maxSelect > 1) {
-            return f.values?.slice(0, 2) || [];
+            return f.options?.slice(0, 2).map((option) => option.code) ?? [];
         }
-        return f.values?.[0] || "";
+        return f.options?.[0]?.code ?? null;
     },
 };

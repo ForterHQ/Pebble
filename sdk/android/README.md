@@ -71,3 +71,13 @@ Demo 的回跳是 `com.pebble.demo://oauth/apple`。其他应用可用 `PEBBLE_A
 真服务测试需要一个独立 Development 环境、已注册的测试账户和已发布的 `todos` 流。给 Android 测试 Runner 传 `server`、`email`、`password`。云方法用例还需要 `todos.create`，该方法接受 `title` 并返回创建记录的 `id`。
 
 跨端测试在同一环境运行 Android 的 `PebbleSyncTest#interoperatesWithAppleSdk` 和 Swift 的 `AndroidInteropTests`。Android 增加 `interop` 参数，Swift 增加相同值的 `PEBBLE_INTEROP_MARKER`。Swift 还需要 `PEBBLE_INTEROP_FIXTURE` 指向测试用 JSON 文件，包含 `base`、`email`、`password`。
+
+### Synced enum columns
+
+A single-choice enum uses `integer` or `text` according to its server field definition. For multiple-choice enums, declare a `text` column with `logical_type` from the server schema. Use `enum_int_array` for integer codes and `enum_text_array` for text codes.
+
+```json
+{"name":"tags","type":"text","logical_type":"enum_int_array"}
+```
+
+SQLite stores the multi-select value as JSON text, such as `[0,2]`. Synchronization sends the value as a JSON array. An empty single selection is SQL `NULL`. An empty multiple selection is `[]`.

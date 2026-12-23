@@ -6,6 +6,181 @@
 .auth-method-table { width: 100%; }
 .auth-method-table td, .auth-method-table th { padding: 16px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--surfaceAlt2Color); }
 .auth-method-table tbody tr:nth-child(odd) { background: var(--surfaceAlt1Color); }
+.auth-accounts {
+    --auth-accounts-action: var(--accentColor);
+    --auth-accounts-border: var(--surfaceAlt3Color);
+    --auth-accounts-control-height: 40px;
+    --auth-accounts-control-radius: 8px;
+    --auth-accounts-success: #16734c;
+    min-width: 0;
+    color: var(--surfaceTxtColor);
+    color-scheme: light;
+}
+[data-color-scheme="dark"] .auth-accounts {
+    --auth-accounts-action: color-mix(in srgb, var(--accentColor) 46%, white);
+    --auth-accounts-success: #78d6a8;
+    color-scheme: dark;
+}
+.auth-accounts-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    margin-bottom: 16px;
+}
+.auth-accounts-search, .auth-accounts-filter {
+    position: relative;
+    min-width: 0;
+    border: 1px solid var(--auth-accounts-border);
+    border-radius: var(--auth-accounts-control-radius);
+    background: var(--surfaceColor);
+    transition: border-color var(--animationSpeed), box-shadow var(--animationSpeed);
+}
+.auth-accounts-search:focus-within, .auth-accounts-filter:focus-within {
+    border-color: var(--auth-accounts-action);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--auth-accounts-action) 20%, transparent);
+}
+.auth-accounts-search {
+    display: flex;
+    flex: 0 1 424px;
+    height: var(--auth-accounts-control-height);
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    padding: 3px 3px 3px 12px;
+}
+.auth-accounts-search-icon, .auth-accounts-filter-icon, .auth-accounts-filter-chevron {
+    color: var(--surfaceTxtHintColor);
+    font-size: 16px;
+    line-height: 1;
+    pointer-events: none;
+}
+.auth-accounts-search input[type="search"], .auth-accounts-filter select {
+    appearance: none;
+    min-width: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    outline: 0;
+    background: transparent;
+    box-shadow: none;
+    color: inherit;
+    font: inherit;
+}
+.auth-accounts-search input[type="search"] { flex: 1; width: 0; height: 100%; padding: 0; }
+.auth-accounts-search input::placeholder { color: var(--surfaceTxtHintColor); opacity: 1; }
+.auth-accounts-search input::-webkit-search-cancel-button { appearance: none; }
+.auth-accounts-submit, .auth-accounts-clear, .auth-accounts-page-button {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    border-radius: 5px;
+    cursor: pointer;
+}
+.auth-accounts-submit {
+    align-self: stretch;
+    padding: 0 13px;
+    background: color-mix(in srgb, var(--auth-accounts-action) 12%, var(--surfaceColor));
+    color: var(--auth-accounts-action);
+    font-weight: 600;
+}
+.auth-accounts-submit:hover { background: color-mix(in srgb, var(--auth-accounts-action) 20%, var(--surfaceColor)); }
+.auth-accounts-clear { width: 24px; height: 26px; margin-right: -5px; color: var(--surfaceTxtHintColor); font-size: 16px; }
+.auth-accounts-clear[hidden] { display: none; }
+.auth-accounts-clear:hover { background: var(--surfaceAlt2Color); color: var(--surfaceTxtColor); }
+.auth-accounts-filters { display: grid; grid-template-columns: minmax(0, 166px) minmax(0, 126px); gap: 10px; }
+.auth-accounts-filter select {
+    display: block;
+    width: 100%;
+    height: calc(var(--auth-accounts-control-height) - 2px);
+    padding: 0 32px 0 35px;
+    font-size: var(--smFontSize);
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+.auth-accounts-filter select option { background: var(--surfaceColor); color: var(--surfaceTxtColor); }
+.auth-accounts-filter-icon, .auth-accounts-filter-chevron { position: absolute; top: 50%; transform: translateY(-50%); }
+.auth-accounts-filter-icon { left: 11px; }
+.auth-accounts-filter-chevron { right: 9px; }
+.auth-accounts-filter:hover { border-color: var(--surfaceAlt5Color); }
+.auth-accounts-filter.is-active {
+    border-color: color-mix(in srgb, var(--auth-accounts-action) 45%, var(--auth-accounts-border));
+    background: color-mix(in srgb, var(--auth-accounts-action) 6%, var(--surfaceColor));
+}
+.auth-accounts-filter.is-active .auth-accounts-filter-icon { color: var(--auth-accounts-action); }
+.auth-accounts-panel { overflow: hidden; border: 1px solid var(--auth-accounts-border); border-radius: 10px; }
+.auth-accounts-scroll { overflow-x: auto; }
+.auth-accounts-table { width: 100%; min-width: 1040px; table-layout: fixed; border-spacing: 0; }
+.auth-accounts-table th, .auth-accounts-table td {
+    padding: 10px 14px;
+    border: 0;
+    border-radius: 0;
+    text-align: left;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+.auth-accounts-table thead tr th {
+    height: 42px;
+    border: 0;
+    border-bottom: 1px solid var(--auth-accounts-border);
+    border-radius: 0;
+    background: var(--surfaceAlt1Color);
+    color: var(--surfaceTxtHintColor);
+    font-size: var(--smFontSize);
+    font-weight: 600;
+}
+.auth-accounts-table tbody tr td { height: 56px; border: 0; border-radius: 0; }
+.auth-accounts-table tbody tr + tr td { border-top: 1px solid var(--surfaceAlt2Color); }
+.auth-accounts-table tbody tr:nth-child(even) td { background: var(--surfaceAlt1Color); }
+.auth-accounts-table tbody tr:hover td { background: var(--surfaceAlt2Color); }
+.auth-accounts-table th:nth-child(1) { width: 15%; }
+.auth-accounts-table th:nth-child(2) { width: 13%; }
+.auth-accounts-table th:nth-child(3) { width: 9%; }
+.auth-accounts-table th:nth-child(4) { width: 23%; }
+.auth-accounts-table th:nth-child(5), .auth-accounts-table th:nth-child(6) { width: 14%; }
+.auth-accounts-table th:nth-child(7) { width: 12%; }
+.auth-account-provider, .auth-account-status { display: inline-flex; align-items: center; gap: 7px; }
+.auth-account-more { color: var(--surfaceTxtHintColor); font-size: var(--smFontSize); }
+.auth-account-provider-icon { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--surfaceAlt3Color); color: var(--surfaceTxtColor); font-size: 15px; }
+.auth-account-provider-icon.provider-apple { background: transparent; font-size: 20px; }
+.auth-account-provider-icon.provider-email, .auth-account-provider-icon.provider-wechat { color: var(--successColor); }
+.auth-account-status { gap: 5px; font-size: var(--smFontSize); color: var(--surfaceTxtHintColor); }
+.auth-account-status.is-active { color: var(--auth-accounts-success); }
+.auth-account-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.auth-account-time, .auth-account-uid { font-variant-numeric: tabular-nums; }
+.auth-account-time { font-size: var(--smFontSize); }
+.auth-account-subject, .auth-account-uid { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auth-account-subject { color: var(--surfaceTxtHintColor); }
+.auth-account-uid, .auth-account-action { padding: 0; border: 0; background: transparent; color: var(--surfaceTxtColor); font: inherit; text-align: left; cursor: pointer; }
+.auth-account-action { color: var(--auth-accounts-action); }
+.auth-account-uid:hover, .auth-account-action:hover { text-decoration: underline; text-underline-offset: 3px; }
+.auth-accounts button:focus-visible { outline: 2px solid var(--auth-accounts-action); outline-offset: 2px; }
+.auth-accounts-scroll:focus-visible { outline: 2px solid var(--auth-accounts-action); outline-offset: -2px; }
+.auth-account-action:disabled { opacity: .56; cursor: default; }
+.auth-account-row-actions { display: flex; gap: 12px; }
+.auth-accounts-table .auth-account-feedback { padding: 28px 16px; text-align: center; color: var(--surfaceTxtHintColor); }
+.auth-accounts-pagination, .auth-accounts-pagination > div { display: flex; align-items: center; gap: 10px; }
+.auth-accounts-pagination {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    border-top: 1px solid var(--auth-accounts-border);
+    color: var(--surfaceTxtHintColor);
+    font-size: var(--smFontSize);
+    font-variant-numeric: tabular-nums;
+}
+.auth-accounts-page-button { width: 28px; height: 28px; color: var(--surfaceTxtColor); font-size: 17px; }
+.auth-accounts-page-button:hover:not(:disabled) { background: var(--surfaceAlt2Color); }
+.auth-accounts-page-button:disabled { color: var(--surfaceTxtDisabledColor); cursor: default; }
+@media (max-width: 820px) {
+    .auth-accounts-search { flex-basis: 100%; }
+}
+@media (max-width: 480px) {
+    .auth-accounts-filters { width: 100%; grid-template-columns: 1.15fr 1fr; }
+}
+.auth-account-drawer-uid, .auth-account-drawer-identity { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; overflow-wrap: anywhere; }
+.auth-account-confirm-id { overflow-wrap: anywhere; }
 .auth-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
 .auth-method-table .auth-actions { margin: 0; }
 .auth-status { color: var(--surfaceTxtHintColor); }

@@ -3,7 +3,12 @@ package core
 import (
 	"context"
 	"database/sql/driver"
-	"slices"
+	"encoding/json"
+	"fmt"
+	"math"
+	"reflect"
+	"strconv"
+	"strings"
 
 	"github.com/pebble/pebble/tools/list"
 	"github.com/pebble/pebble/tools/types"
@@ -25,32 +30,19 @@ var (
 	_ SetterFinder = (*SelectField)(nil)
 )
 
-// SelectField defines "select" type field for storing single or
-// multiple string values from a predefined list.
-//
-// Requires the Values option to be set.
-//
-// If MaxSelect is not set or <= 1, then the field value is expected to be a single Values element.
-//
-// If MaxSelect is > 1, then the field value is expected to be a subset of Values slice.
-//
-// The respective zero record field value is either empty string (single) or empty string slice (multiple).
-//
-// ---
-//
-// The following additional setter keys are available:
-//
-//   - "fieldName+" - append one or more values to the existing record one. For example:
-//
-//     record.Set("roles+", []string{"new1", "new2"}) // []string{"old1", "old2", "new1", "new2"}
-//
-//   - "+fieldName" - prepend one or more values to the existing record one. For example:
-//
-//     record.Set("+roles", []string{"new1", "new2"}) // []string{"new1", "new2", "old1", "old2"}
-//
-//   - "fieldName-" - subtract one or more values from the existing record one. For example:
-//
-//     record.Set("roles-", "old1") // []string{"old2"}
+const (
+	SelectTypeInt  = "int"
+	SelectTypeText = "text"
+	maxSelectCode  = 1<<53 - 1
+)
+
+// SelectOption defines an enum code and its optional display note.
+type SelectOption struct {
+	Code any    `json:"code"`
+	Note string `json:"note"`
+}
+
+// SelectField stores one enum code or a JSON array of enum codes.
 type SelectField struct {
 	// Name (required) is the unique name of the field.
 	Name string `form:"name" json:"name"`
@@ -76,8 +68,12 @@ type SelectField struct {
 	// It is usually shown in Dashboard UI under the field input.
 	Help string `form:"help" json:"help"`
 
-	// Values specifies the list of accepted values.
-	Values []string `form:"values" json:"values"`
+	// ValueType selects integer or text codes.
+	ValueType string `form:"valueType" json:"valueType"`
+	// Options lists the codes in display order.
+	Options []SelectOption `form:"options" json:"options"`
+	// NextCode is the allocation counter for integer options.
+	NextCode int64 `form:"nextCode" json:"nextCode,omitempty"`
 
 	// MaxSelect specifies the max allowed selected values.
 	//
@@ -139,94 +135,209 @@ func (f *SelectField) IsMultiple() bool {
 	return f.MaxSelect > 1
 }
 
-// ColumnType implements [Field.ColumnType] interface method.
+// ColumnType implements Field.
 func (f *SelectField) ColumnType(app App) string {
 	if f.IsMultiple() {
 		return "TEXT DEFAULT '[]' NOT NULL"
 	}
-
-	return "TEXT DEFAULT '' NOT NULL"
+	if f.ValueType == SelectTypeInt {
+		return "INTEGER DEFAULT NULL"
+	}
+	return "TEXT DEFAULT NULL"
 }
 
-// PrepareValue implements [Field.PrepareValue] interface method.
+// NormalizeCode validates the shape of a scalar code independent of configured options.
+func (f *SelectField) NormalizeCode(raw any) (any, error) {
+	if f.ValueType == SelectTypeText {
+		if code, ok := raw.(string); ok && code != "" && strings.TrimSpace(code) == code && !strings.ContainsRune(code, 0) {
+			return code, nil
+		}
+		return nil, fmt.Errorf("应使用非空文本编码，收到 %s", enumInput(raw))
+	}
+
+	var code int64
+	switch value := raw.(type) {
+	case int:
+		code = int64(value)
+	case int32:
+		code = int64(value)
+	case int64:
+		code = value
+	case float64:
+		if math.Trunc(value) != value || value < 0 || value > maxSelectCode || math.IsNaN(value) {
+			return nil, fmt.Errorf("应使用非负安全整数编码，收到 %s", enumInput(raw))
+		}
+		code = int64(value)
+	case json.Number:
+		var err error
+		code, err = value.Int64()
+		if err != nil {
+			return nil, fmt.Errorf("应使用非负安全整数编码，收到 %s", enumInput(raw))
+		}
+	default:
+		return nil, fmt.Errorf("应使用非负安全整数编码，收到 %s", enumInput(raw))
+	}
+	if code < 0 || code > maxSelectCode {
+		return nil, fmt.Errorf("应使用非负安全整数编码，收到 %s", enumInput(raw))
+	}
+	return code, nil
+}
+
+func enumInput(raw any) string {
+	if value, ok := raw.(string); ok {
+		return strconv.Quote(value)
+	}
+	return fmt.Sprint(raw)
+}
+
+// PrepareValue normalizes values from typed write paths and initializes empty values.
 func (f *SelectField) PrepareValue(record *Record, raw any) (any, error) {
-	return f.normalizeValue(raw), nil
-}
-
-func (f *SelectField) normalizeValue(raw any) any {
-	val := list.ToUniqueStringSlice(raw)
-
-	if !f.IsMultiple() {
-		if len(val) > 0 {
-			return val[len(val)-1] // the last selected
+	if f.IsMultiple() {
+		if raw == nil {
+			return []any{}, nil
 		}
-		return ""
+		return f.prepareCodes(raw, false)
 	}
-
-	return val
+	if raw == nil {
+		return nil, nil
+	}
+	return f.NormalizeCode(raw)
 }
 
-// DriverValue implements the [DriverValuer] interface.
+// prepareStoredValue reads values scanned through dbx.NullStringMap.
+func (f *SelectField) prepareStoredValue(raw string) (any, error) {
+	if f.IsMultiple() {
+		var items []any
+		if err := json.Unmarshal([]byte(raw), &items); err != nil {
+			return nil, err
+		}
+		return f.prepareCodes(items, false)
+	}
+	if f.ValueType == SelectTypeInt {
+		return f.NormalizeCode(json.Number(raw))
+	}
+	return f.NormalizeCode(raw)
+}
+
+func (f *SelectField) prepareCodes(raw any, scalar bool) ([]any, error) {
+	items := reflect.ValueOf(raw)
+	if !items.IsValid() || (items.Kind() != reflect.Slice && items.Kind() != reflect.Array) {
+		if scalar {
+			code, err := f.NormalizeCode(raw)
+			return []any{code}, err
+		}
+		return nil, fmt.Errorf("应使用枚举编码数组")
+	}
+	codes := make([]any, items.Len())
+	seen := make(map[any]struct{}, items.Len())
+	for i := range codes {
+		code, err := f.NormalizeCode(items.Index(i).Interface())
+		if err != nil {
+			return nil, fmt.Errorf("[%d] %w", i, err)
+		}
+		if _, ok := seen[code]; ok {
+			return nil, fmt.Errorf("[%d] 编码 %s 重复", i, enumInput(code))
+		}
+		seen[code] = struct{}{}
+		codes[i] = code
+	}
+	return codes, nil
+}
+
+type invalidSelectValue struct{ message string }
+
+// DriverValue implements DriverValuer.
 func (f *SelectField) DriverValue(record *Record) (driver.Value, error) {
-	val := list.ToUniqueStringSlice(record.GetRaw(f.Name))
-
-	if !f.IsMultiple() {
-		if len(val) > 0 {
-			return val[len(val)-1], nil // the last selected
-		}
-		return "", nil
+	raw := record.GetRaw(f.Name)
+	if invalid, ok := raw.(invalidSelectValue); ok {
+		return nil, validation.Errors{f.Name: validation.NewError("validation_invalid_enum", invalid.message)}
 	}
-
-	// serialize as json string array
-	return append(types.JSONArray[string]{}, val...), nil
+	value, err := f.PrepareValue(record, raw)
+	if err != nil {
+		return nil, validation.Errors{f.Name: validation.NewError("validation_invalid_enum", err.Error())}
+	}
+	if !f.IsMultiple() {
+		return value, nil
+	}
+	return types.JSONArray[any](value.([]any)), nil
 }
 
-// ValidateValue implements [Field.ValidateValue] interface method.
+// ValidateValue implements Field.
 func (f *SelectField) ValidateValue(ctx context.Context, app App, record *Record) error {
-	normalizedVal := list.ToUniqueStringSlice(record.GetRaw(f.Name))
-	if len(normalizedVal) == 0 {
-		if f.Required {
-			return validation.ErrRequired
+	raw := record.GetRaw(f.Name)
+	if invalid, ok := raw.(invalidSelectValue); ok {
+		return validation.NewError("validation_invalid_enum", invalid.message)
+	}
+	value, err := f.PrepareValue(record, raw)
+	if err != nil {
+		return validation.NewError("validation_invalid_enum", err.Error())
+	}
+	var codes []any
+	if f.IsMultiple() {
+		codes = value.([]any)
+	} else if value != nil {
+		codes = []any{value}
+	}
+	if len(codes) == 0 && f.Required {
+		return validation.ErrRequired
+	}
+	if len(codes) > max(f.MaxSelect, 1) {
+		return validation.NewError("validation_too_many_values", fmt.Sprintf("最多选择 %d 项，当前提交了 %d 项", f.MaxSelect, len(codes)))
+	}
+	allowed := make(map[any]bool, len(f.Options))
+	for _, option := range f.Options {
+		if code, err := f.NormalizeCode(option.Code); err == nil {
+			allowed[code] = true
 		}
-		return nil // nothing to check
 	}
-
-	maxSelect := max(f.MaxSelect, 1)
-
-	// check max selected items
-	if len(normalizedVal) > maxSelect {
-		return validation.NewError("validation_too_many_values", "Select no more than {{.maxSelect}}").
-			SetParams(map[string]any{"maxSelect": maxSelect})
-	}
-
-	// check against the allowed values
-	for _, val := range normalizedVal {
-		if !slices.Contains(f.Values, val) {
-			return validation.NewError("validation_invalid_value", "Invalid value {{.value}}").
-				SetParams(map[string]any{"value": val})
+	for i, code := range codes {
+		if !allowed[code] {
+			message := fmt.Sprintf("编码 %s 不在该字段的选项中", enumInput(code))
+			if f.IsMultiple() {
+				message = fmt.Sprintf("[%d] %s", i, message)
+			}
+			return validation.NewError("validation_invalid_enum_code", message)
 		}
 	}
-
 	return nil
 }
 
-// ValidateSettings implements [Field.ValidateSettings] interface method.
+// ValidateSettings implements Field. New integer options may omit their code.
 func (f *SelectField) ValidateSettings(ctx context.Context, app App, collection *Collection) error {
-	max := len(f.Values)
-	if max == 0 {
-		max = 1
-	}
-
-	return validation.ValidateStruct(f,
+	if err := validation.ValidateStruct(f,
 		validation.Field(&f.Id, validation.By(DefaultFieldIdValidationRule)),
 		validation.Field(&f.Name, validation.By(DefaultFieldNameValidationRule)),
 		validation.Field(&f.Help, validation.By(DefaultFieldHelpValidationRule)),
-		validation.Field(&f.Values, validation.Required),
-		validation.Field(&f.MaxSelect, validation.Min(0), validation.Max(max)),
-	)
+		validation.Field(&f.ValueType, validation.Required, validation.In(SelectTypeInt, SelectTypeText)),
+		validation.Field(&f.MaxSelect, validation.Min(0)),
+	); err != nil {
+		return err
+	}
+	return f.validateOptions()
 }
 
-// FindSetter implements the [SetterFinder] interface.
+func (f *SelectField) validateOptions() error {
+	if f.Required && len(f.Options) == 0 {
+		return validation.Errors{"options": validation.ErrRequired}
+	}
+	seen := make(map[any]bool, len(f.Options))
+	for i, option := range f.Options {
+		if f.ValueType == SelectTypeInt && option.Code == nil {
+			continue
+		}
+		code, err := f.NormalizeCode(option.Code)
+		if err == nil && seen[code] {
+			err = fmt.Errorf("编码 %s 重复", enumInput(code))
+		}
+		if err != nil {
+			return selectOptionValueError(i, err.Error())
+		}
+		seen[code] = true
+	}
+	return nil
+}
+
+// FindSetter implements SetterFinder.
 func (f *SelectField) FindSetter(key string) SetterFunc {
 	switch key {
 	case f.Name:
@@ -243,38 +354,56 @@ func (f *SelectField) FindSetter(key string) SetterFunc {
 }
 
 func (f *SelectField) setValue(record *Record, raw any) {
-	record.SetRaw(f.Name, f.normalizeValue(raw))
+	if invalid, ok := raw.(invalidSelectValue); ok {
+		record.SetRaw(f.Name, invalid)
+		return
+	}
+	if raw == nil && f.IsMultiple() {
+		record.SetRaw(f.Name, invalidSelectValue{"应使用枚举编码数组，使用 [] 清空"})
+		return
+	}
+	value, err := f.PrepareValue(record, raw)
+	if err != nil {
+		record.SetRaw(f.Name, invalidSelectValue{err.Error()})
+		return
+	}
+	record.SetRaw(f.Name, value)
 }
 
-func (f *SelectField) appendValue(record *Record, modifierValue any) {
-	val := record.GetRaw(f.Name)
-
-	val = append(
-		list.ToUniqueStringSlice(val),
-		list.ToUniqueStringSlice(modifierValue)...,
-	)
-
-	f.setValue(record, val)
+func (f *SelectField) prependValue(record *Record, raw any) {
+	f.modifyValue(record, raw, "prepend")
 }
 
-func (f *SelectField) prependValue(record *Record, modifierValue any) {
-	val := record.GetRaw(f.Name)
-
-	val = append(
-		list.ToUniqueStringSlice(modifierValue),
-		list.ToUniqueStringSlice(val)...,
-	)
-
-	f.setValue(record, val)
+func (f *SelectField) appendValue(record *Record, raw any) {
+	f.modifyValue(record, raw, "append")
 }
 
-func (f *SelectField) subtractValue(record *Record, modifierValue any) {
-	val := record.GetRaw(f.Name)
+func (f *SelectField) subtractValue(record *Record, raw any) {
+	f.modifyValue(record, raw, "remove")
+}
 
-	val = list.SubtractSlice(
-		list.ToUniqueStringSlice(val),
-		list.ToUniqueStringSlice(modifierValue),
-	)
-
-	f.setValue(record, val)
+func (f *SelectField) modifyValue(record *Record, raw any, op string) {
+	if !f.IsMultiple() {
+		record.SetRaw(f.Name, invalidSelectValue{"只有多选枚举支持追加或移除"})
+		return
+	}
+	codes, err := f.prepareCodes(raw, true)
+	if err != nil {
+		record.SetRaw(f.Name, invalidSelectValue{err.Error()})
+		return
+	}
+	current, err := f.PrepareValue(record, record.GetRaw(f.Name))
+	if err != nil {
+		return
+	}
+	items := current.([]any)
+	switch op {
+	case "remove":
+		items = list.SubtractSlice(items, codes)
+	case "prepend":
+		items = append(codes, list.SubtractSlice(items, codes)...)
+	case "append":
+		items = append(items, list.SubtractSlice(codes, items)...)
+	}
+	f.setValue(record, items)
 }

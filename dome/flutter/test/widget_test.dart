@@ -91,6 +91,7 @@ class _TestServer {
       }),
       sessionStore: sessions,
       databaseDirectory: () async => directory,
+      deviceIdProvider: () async => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     );
     clients.add(client);
     return client;

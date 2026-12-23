@@ -327,7 +327,14 @@ function recordUpsertModal(collection, rawRecord, modalSettings) {
             });
         }
 
-        if (!Object.keys(jsonDocuments).length) {
+        const hasEnum = collection.fields.some((field) =>
+            field.type === "select" && Object.hasOwn(payload, field.name)
+        );
+        const hasUpload = collection.fields.some((field) =>
+            field.type === "file" && Array.isArray(payload[field.name])
+            && payload[field.name].some((value) => value instanceof File)
+        );
+        if (!Object.keys(jsonDocuments).length && !(hasEnum && hasUpload)) {
             return payload;
         }
 

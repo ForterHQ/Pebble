@@ -126,6 +126,20 @@ function bindRecordServiceEvents(service) {
 // File token helpers
 // -------------------------------------------------------------------
 
+window.app.fetchRecordImage = async function(record, filename, { thumb, signal } = {}) {
+    const url = app.pb.files.getURL(record, filename, { thumb });
+    const request = app.pb.beforeSend(url, {
+        headers: { Authorization: app.pb.authStore.token },
+        cache: "no-store",
+        signal,
+    });
+    const response = await fetch(request.url, request.options);
+    if (!response.ok) {
+        throw new Error(`图片加载失败（HTTP ${response.status}）`);
+    }
+    return response.blob();
+};
+
 const LAST_FILE_TOKEN_KEY = "pbLastFileToken";
 let isFileTokenLoading = false;
 let fileTokenPromises = [];

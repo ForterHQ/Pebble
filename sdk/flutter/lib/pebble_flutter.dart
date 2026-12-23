@@ -2,7 +2,6 @@ library;
 
 export 'src/auth.dart'
     show
-        AuthClient,
         MemorySessionStore,
         OAuthAdapter,
         OAuthChallenge,
@@ -19,10 +18,8 @@ export 'src/database.dart'
 export 'src/pebble.dart';
 export 'src/sync.dart'
     show
-        DatabaseCheckpointRequest,
         DatabaseSyncStatus,
         DatabaseSyncSummary,
         StreamSelection,
         SubscriptionState,
-        SyncFormat,
-        SyncSubscription;
+        SyncFormat;

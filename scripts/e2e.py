@@ -119,14 +119,15 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
             owned = signed_in + " && _created_by = @request.auth.id"
             notes = api('/api/collections', {
                 'name': 'notes', 'type': 'base',
-                'fields': [{'name': 'title', 'type': 'text'}, {'name': 'done', 'type': 'bool'}],
+                'fields': [{'name': 'title', 'type': 'text', 'required': args.flutter}, {'name': 'done', 'type': 'bool'}],
                 'listRule': signed_in, 'viewRule': signed_in, 'createRule': signed_in,
                 'updateRule': owned + ' && @request.body._created_by:changed = false',
                 'deleteRule': owned,
             }, admin)
             api('/api/collections/'+notes['id'], {'fields': notes['fields'] + [
                 {'name': 'tags', 'type': 'json'},
-                {'name': 'labels', 'type': 'select', 'maxSelect': 2, 'values': ['work', 'home']},
+                {'name': 'labels', 'type': 'select', 'maxSelect': 2, 'values': ['work', 'home'],
+                 'valueType': 'text', 'options': [{'code': 'work'}, {'code': 'home'}]},
                 {'name': 'location', 'type': 'geoPoint'},
                 {'name': 'attachments', 'type': 'file', 'maxSelect': 2}
             ]}, admin, method='PATCH')
@@ -150,13 +151,16 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
                 time.sleep(.1)
             else:
                 raise RuntimeError('collection sync rule did not become active')
-            challenge = api('/api/auth/v1/challenges', {'channel':'email','target':'swift@example.test','purpose':'register','locale':'zh-CN'})
-            assert captured_mail, '验证码邮件未送达本地 SMTP 测试服务器'
-            decoded_mail = quopri.decodestring(captured_mail[-1].encode()).decode(errors='replace')
-            code_match = re.search(r'验证码.{0,16}?(\d{6})', decoded_mail)
-            assert code_match, '测试邮件中未找到验证码'
-            code = code_match.group(1)
-            auth = api('/api/auth/v1/verify', {'challenge_id':challenge['challenge_id'],'channel':'email','target':'swift@example.test','purpose':'register','code':code,'password':user_password,'device_id':str(uuid.uuid4()),'device_platform':'iOS','device_model':'iPhone','device_os_version':'17','app_version':'1','app_build':'1'})
+            def register(target):
+                received = len(captured_mail)
+                challenge = api('/api/auth/v1/challenges', {'channel':'email','target':target,'purpose':'register','locale':'zh-CN'})
+                assert len(captured_mail) > received, '验证码邮件未送达本地 SMTP 测试服务器'
+                decoded_mail = quopri.decodestring(captured_mail[-1].encode()).decode(errors='replace')
+                code_match = re.search(r'验证码.{0,16}?(\d{6})', decoded_mail)
+                assert code_match, '测试邮件中未找到验证码'
+                return api('/api/auth/v1/verify', {'challenge_id':challenge['challenge_id'],'channel':'email','target':target,'purpose':'register','code':code_match.group(1),'password':user_password,'device_id':str(uuid.uuid4()),'device_platform':'iOS','device_model':'iPhone','device_os_version':'17','app_version':'1','app_build':'1'})
+
+            auth = register('swift@example.test')
             events_auth = api('/api/auth/v1/password/login', {
                 'channel': 'email', 'target': 'swift@example.test', 'password': user_password,
                 'device_id': str(uuid.uuid4()), 'device_platform': 'iOS', 'device_model': 'iPhone',
@@ -206,6 +210,7 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
                         if peer.returncode or 'OK (1 test)' not in report:
                             raise RuntimeError('Kotlin Flutter interoperability test failed')
             elif args.flutter:
+                register('flutter-alt@example.test')
                 subprocess.run(
                     ['flutter', 'test', 'test/real_server_test.dart'],
                     cwd=root / 'sdk/flutter', env=test_env, check=True,
