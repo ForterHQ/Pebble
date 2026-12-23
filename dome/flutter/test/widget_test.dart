@@ -155,7 +155,13 @@ Future<void> _settle(WidgetTester tester) async {
   await _pumpUntil(
     tester,
     () =>
-        find.byType(LinearProgressIndicator).evaluate().isEmpty &&
+        find
+            .byWidgetPredicate(
+              (widget) =>
+                  widget is LinearProgressIndicator && widget.value == null,
+            )
+            .evaluate()
+            .isEmpty &&
         find.byType(CircularProgressIndicator).evaluate().isEmpty,
   );
   await tester.pumpAndSettle();
@@ -569,6 +575,44 @@ void main() {
       await server.dispose(tester);
     },
   );
+
+  testWidgets('countdown can be created and edited locally', (tester) async {
+    final server = _TestServer(
+      (request) => switch (request.route) {
+        'methods' => _methods([_method('email')]),
+        'password/login' => _session(),
+        'events' => http.Response(': connected\n\n', 200),
+        _ => throw StateError('Unexpected route ${request.route}'),
+      },
+    );
+    await _mountApp(
+      tester,
+      PebbleDemo(defaultAddress: _defaultAddress, openClient: server.open),
+    );
+    await tester.enterText(_target, 'demo@example.test');
+    await tester.enterText(_password, 'fixture');
+    await _signIn(tester, server.clients.single, '登录');
+    await _pumpUntil(tester, () => find.text('还没有待办').evaluate().isNotEmpty);
+    await tester.tap(find.widgetWithText(NavigationDestination, '倒数日'));
+    await _pumpUntil(
+      tester,
+      () => find.text('记录值得期待的日子').evaluate().isNotEmpty,
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, '名称'), '  生日  ');
+    await _tap(tester, '保存');
+    await _pumpUntil(tester, () => find.text('生日').evaluate().isNotEmpty);
+    await tester.tap(find.text('生日'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, '名称'), '旅行');
+    await _tap(tester, '保存');
+    await _pumpUntil(tester, () => find.text('旅行').evaluate().isNotEmpty);
+    expect(find.text('生日'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await server.dispose(tester);
+  });
 
   testWidgets('adding and cancelling a tag closes the dialog safely', (
     tester,

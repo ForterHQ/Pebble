@@ -22,7 +22,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.QrCode
+import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.pebble.sdk.DatabaseSyncStatus
 import com.pebble.sdk.JSONValue
 import com.pebble.sdk.User
+import com.pebble.sdk.UsersClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -49,10 +53,15 @@ import java.io.ByteArrayOutputStream
 private enum class ProfilePage { PROFILE, SETTINGS, EDIT }
 
 @Composable
-internal fun ProfileScreen(model: SessionModel, user: User, sync: DatabaseSyncStatus?) {
+internal fun ProfileScreen(model: SessionModel, user: User, sync: DatabaseSyncStatus?, appearance: String, theme: (String) -> Unit,
+    remindersEnabled: Boolean, invites: List<WorkspaceInvite>, groups: List<Workspace>, repository: TodoRepository, users: UsersClient,
+    rejectedInvites: Map<String, InviteRejection>, openGroup: (String) -> Unit, updateReminders: (Boolean) -> Unit) {
     var route by rememberSaveable { mutableStateOf(ProfilePage.PROFILE) }
     var configuring by rememberSaveable { mutableStateOf(false) }
+    var showsCode by remember { mutableStateOf(false) }
+    var showsInvites by remember { mutableStateOf(false) }
     val profile by user.profile.collectAsState()
+    val membershipPrompt = LocalMembershipPrompt.current
     fun back() {
         model.error = null
         route = if (route == ProfilePage.EDIT) ProfilePage.SETTINGS else ProfilePage.PROFILE
@@ -63,15 +72,34 @@ internal fun ProfileScreen(model: SessionModel, user: User, sync: DatabaseSyncSt
             PageToolbar("我的", trailing = {
                 IconButton({ route = ProfilePage.SETTINGS }) { Icon(Icons.Default.Settings, "设置") }
             })
-            Column(Modifier.widthIn(max = 700.dp).fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+            Column(Modifier.widthIn(max = 700.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 Panel {
                     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Avatar(user, 70.dp)
-                        Text(profile.name.ifEmpty { "未设置昵称" }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Column {
+                            Text(profile.name.ifEmpty { "未设置昵称" }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            val context = LocalContext.current
+                            TextButton({
+                                context.getSystemService(android.content.ClipboardManager::class.java)
+                                    .setPrimaryClip(android.content.ClipData.newPlainText("用户 ID", user.id))
+                            }) { Text("复制用户 ID") }
+                        }
                     }
                 }
+                Panel {
+                    ProfileLink("我的二维码", { showsCode = true }, enabled = user.accountType == "registered") {
+                        Icon(Icons.Default.QrCode, null)
+                    }
+                    if (user.accountType != "registered") Secondary("游客账号不能通过二维码互邀，请先登录或注册。")
+                    ProfileLink(if (invites.isEmpty()) "分组邀请" else "分组邀请（" + invites.size + "）", { showsInvites = true }) {
+                        Icon(Icons.Default.MailOutline, null)
+                    }
+                }
+                Panel { PlanningChoice("主题", appearance, linkedMapOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色"), theme) }
+                Panel { ProfileLink("会员订阅", membershipPrompt) { Icon(Icons.Default.Star, null) } }
+                DayNotificationSettings(remindersEnabled, updateReminders)
                 if (BuildConfig.DEBUG) Panel {
                     ProfileLink("开发连接", { configuring = true }, enabled = !model.working && !model.restoring) {
                         Icon(Icons.Default.Language, null)
@@ -82,6 +110,10 @@ internal fun ProfileScreen(model: SessionModel, user: User, sync: DatabaseSyncSt
         ProfilePage.SETTINGS -> AccountSettings(model, sync, ::back) { model.error = null; route = ProfilePage.EDIT }
         ProfilePage.EDIT -> ProfileEditor(model, user, ::back)
     }
+    if (showsCode) PersonalInviteCode(user.id) { showsCode = false }
+    if (showsInvites) InvitationInbox(invites, groups, repository, users, sync, rejectedInvites,
+        enableSync = { model.client().setSyncEnabled(true) },
+        openGroup = { showsInvites = false; openGroup(it) }, dismiss = { showsInvites = false })
     if (configuring) ConfigurationSheet(model) { configuring = false }
 }
 

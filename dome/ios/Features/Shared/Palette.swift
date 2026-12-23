@@ -6,6 +6,9 @@ enum Palette {
     static let surface = Color(uiColor: .secondarySystemGroupedBackground)
     static let background = Color(uiColor: .systemGroupedBackground)
     static func tag(_ name: String) -> Color {
+        if name.count == 7, name.hasPrefix("#"), let rgb = UInt32(name.dropFirst(), radix: 16) {
+            return Color(red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+        }
         switch name {
         case "green": return .green
         case "orange": return .orange

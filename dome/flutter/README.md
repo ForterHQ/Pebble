@@ -1,6 +1,6 @@
 # Pebble Flutter 待办示例
 
-使用仓库中的 [Pebble Flutter SDK](../../sdk/flutter/README.md)。在 Pebble Development 环境部署现有示例的 `todos`、`tags` 集合和同步规则，为两条规则开启自动订阅并发布。新账号首次登录后，在待办页打开同步开关。
+使用仓库中的 [Pebble Flutter SDK](../../sdk/flutter/README.md)。按 [WithDay Development 配置](../development/README.md) 配置集合，启用并发布对应的自动订阅规则。Flutter 不手动订阅服务端同步流；登录后在「我的」中打开本机同步开关即可开始同步。
 
 ```sh
 flutter pub get

@@ -22,6 +22,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -34,12 +36,10 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pebble.sdk.DatabaseEvent
-import com.pebble.sdk.DatabaseSubscriptionHandle
 import com.pebble.sdk.DatabaseSyncStatus
 import com.pebble.sdk.PebbleException
 import com.pebble.sdk.User
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,34 +48,69 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
-internal fun SignedInScreen(model: SessionModel, user: User) {
+internal fun SignedInScreen(model: SessionModel, user: User, appearance: String, theme: (String) -> Unit) {
     val pebble = model.client()
     val repository = remember(pebble, user) { TodoRepository(pebble.database) }
     var snapshot by remember { mutableStateOf<TodoSnapshot?>(null) }
     var sync by remember { mutableStateOf<DatabaseSyncStatus?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val preferences = remember { DayNotifications.preferences(context) }
+    var remindersEnabled by remember { mutableStateOf(preferences.getBoolean("enabled", true)) }
+    var detailRoute by remember { mutableStateOf<DayRoute?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val tabs = rememberSaveableStateHolder()
+    var groupID by rememberSaveable { mutableStateOf("") }
+    var manageGroups by rememberSaveable { mutableStateOf(false) }
+    var inviteRejections by remember(repository) { mutableStateOf<Map<String, InviteRejection>>(emptyMap()) }
+    LaunchedEffect(repository, sync?.failedTransactions) {
+        if ((sync?.failedTransactions ?: 0) > 0) {
+            try { inviteRejections = repository.inviteRejections() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Existing sync error is still displayed. */ }
+        } else inviteRejections = emptyMap()
+    }
+    val state = snapshot
+    val incoming = state?.invites.orEmpty().filter { it.userID == user.id && it.status == "pending" && it.isPublished }
+    val groups = state?.groups.orEmpty()
+    val group = groups.firstOrNull { it.id == groupID }
+    val writable = state != null && (groupID.isEmpty() || group?.dissolved == false)
+    LaunchedEffect(groups, state != null) { if (state != null && groupID.isNotEmpty() && group == null) groupID = "" }
+    LaunchedEffect(state, remindersEnabled, user.id) {
+        if (state != null) {
+            val allowed = DayNotifications.permission(context)
+            val alerts = withContext(Dispatchers.Default) { DayNotifications.plan(user.id, state, remindersEnabled && allowed) }
+            DayNotifications.install(context, alerts)
+        }
+    }
+    val pending = NotificationRoutes.current
+    LaunchedEffect(pending, state) {
+        if (pending != null && pending.account != user.id) NotificationRoutes.current = null
+        else if (pending != null && state != null) {
+            val task = state.todos.firstOrNull { pending.kind == "task" && it.id == pending.id }
+            val event = state.countdowns.firstOrNull { pending.kind == "countdown" && it.id == pending.id }
+            if (task != null || event != null) {
+                groupID = task?.groupID ?: event?.groupID.orEmpty()
+                tab = if (task != null) 0 else 1
+                detailRoute = pending
+                NotificationRoutes.current = null
+            }
+        }
+    }
+    val picker: @Composable () -> Unit = {
+        WorkspacePicker(groups, groupID, { groupID = it }, { manageGroups = true })
+    }
     LaunchedEffect(repository) {
-        val handles = mutableListOf<DatabaseSubscriptionHandle>()
         try {
             repository.database.replaceSchema(TodoSchema.schema)
             coroutineScope {
                 launch { repository.database.syncStatuses().collect { sync = it } }
                 launch { repository.database.events().collect { event -> if (event is DatabaseEvent.Failed) error = event.message } }
-                for (stream in TodoSchema.streams) handles += pebble.subscribe(stream)
                 repository.observe().collect { snapshot = it }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: PebbleException.AccountMismatch) {}
         catch (failure: Exception) { error = failure.message }
-        finally {
-            withContext(NonCancellable) {
-                for (handle in handles) {
-                    try { handle.unsubscribe() } catch (_: PebbleException.AccountMismatch) {}
-                }
-            }
-        }
     }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background,
@@ -83,30 +118,50 @@ internal fun SignedInScreen(model: SessionModel, user: User) {
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface, windowInsets = WindowInsets(0, 0, 0, 0)) {
                 NavigationBarItem(tab == 0, { tab = 0 }, icon = { Icon(Icons.Outlined.Checklist, null) }, label = { Text("清单") })
-                NavigationBarItem(tab == 1, { tab = 1 }, icon = { Icon(Icons.Default.AccountCircle, null) }, label = { Text("我的") })
+                NavigationBarItem(tab == 1, { tab = 1 }, icon = { Icon(Icons.Default.Star, null) }, label = { Text("倒数日") })
+                NavigationBarItem(tab == 2, { tab = 2 }, icon = { BadgedBox(badge = { if (incoming.isNotEmpty()) Badge { Text(incoming.size.toString()) } }) {
+                    Icon(Icons.Default.AccountCircle, null)
+                } }, label = { Text("我的") })
             }
         }) { insets ->
         Box(Modifier.fillMaxSize().padding(insets)) {
             tabs.SaveableStateProvider(tab) {
-                if (tab == 0) HomeScreen(repository, snapshot, sync, error, { error = it })
-                else ProfileScreen(model, user, sync)
+                if (tab == 0) HomeScreen(repository, state, sync, error, { error = it }, groupID, user.id, writable, picker)
+                else if (tab == 1) CountdownScreen(repository, state?.countdowns.orEmpty().filter { it.groupID == groupID }, state != null,
+                    groupID, user.id, writable, state?.reminders.orEmpty(), picker)
+                else ProfileScreen(model, user, sync, appearance, theme, remindersEnabled, incoming, groups,
+                    repository, pebble.users, inviteRejections, openGroup = { joined -> groupID = joined; tab = 0 }) {
+                    remindersEnabled = it
+                    preferences.edit().putBoolean("enabled", it).apply()
+                }
             }
         }
     }
+    detailRoute?.let { route ->
+        val task = state?.todos?.firstOrNull { route.kind == "task" && it.id == route.id }
+        val event = state?.countdowns?.firstOrNull { route.kind == "countdown" && it.id == route.id }
+        if (task != null || event != null) AlertDialog(onDismissRequest = { detailRoute = null },
+            title = { Text(task?.title ?: event?.title.orEmpty()) },
+            text = { Text(listOfNotNull(task?.schedule?.start, event?.targetDate, task?.note ?: event?.note).filter(String::isNotBlank).joinToString("\n")) },
+            confirmButton = { TextButton({ detailRoute = null }) { Text("完成") } })
+    }
+    if (manageGroups && state != null) WorkspaceManager(groups, state.invites, user.id, user.accountType == "registered",
+        groupID, sync, inviteRejections, repository, pebble.users,
+        enableSync = { pebble.setSyncEnabled(true) }, select = { groupID = it }, dismiss = { manageGroups = false })
 }
 
-private enum class TaskFilter(val title: String) { ACTIVE("待完成"), ALL("全部任务"), DONE("已完成") }
+private enum class TaskFilter(val title: String) { ACTIVE("待完成"), ALL("全部任务"), DONE("已完成"), CLOSED("已关闭"), ARCHIVE("归档") }
 private data class TaskEditorRoute(val todo: Todo?)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeScreen(
     repository: TodoRepository, snapshot: TodoSnapshot?, sync: DatabaseSyncStatus?, error: String?,
-    errorChanged: (String?) -> Unit,
+    errorChanged: (String?) -> Unit, groupID: String, uid: String, writable: Boolean, picker: @Composable () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val tags = snapshot?.tags.orEmpty()
-    val todos = snapshot?.todos.orEmpty()
+    val tags = if (groupID.isEmpty()) snapshot?.tags.orEmpty() else emptyList()
+    val todos = snapshot?.todos.orEmpty().filter { it.groupID == groupID }
     val ready = snapshot != null
     var search by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(TaskFilter.ACTIVE) }
@@ -115,15 +170,16 @@ private fun HomeScreen(
     var managesTags by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Todo?>(null) }
     var refreshing by remember { mutableStateOf(false) }
-    val done = todos.count(Todo::isCompleted)
-    val open = todos.size - done
+    val done = todos.count { !it.isArchived && it.isCompleted }
+    val open = todos.count { !it.isArchived && it.status in setOf("open", "in_progress") }
     val visible = remember(todos, filter, search, selectedTag) {
         val query = search.trim()
         todos.asSequence().filter {
-            (filter == TaskFilter.ALL || (filter == TaskFilter.DONE) == it.isCompleted) &&
+            (it.isArchived == (filter == TaskFilter.ARCHIVE)) &&
+                (when (filter) { TaskFilter.ACTIVE -> it.status in setOf("open", "in_progress"); TaskFilter.DONE -> it.isCompleted; TaskFilter.CLOSED -> it.status == "closed"; else -> true }) &&
                 (selectedTag == null || selectedTag in it.tagIDs) &&
                 (query.isEmpty() || it.title.contains(query, ignoreCase = true) || it.note.contains(query, ignoreCase = true))
-        }.sortedWith(compareBy<Todo> { it.isCompleted }.thenByDescending { it.created }.thenBy { it.id }).toList()
+        }.sortedWith(compareByDescending<Todo> { it.pinnedAt }.thenBy { it.isCompleted }.thenByDescending { it.created }.thenBy { it.id }).toList()
     }
     LaunchedEffect(tags.map(Tag::id), ready) { if (ready && tags.none { it.id == selectedTag }) selectedTag = null }
 
@@ -154,6 +210,7 @@ private fun HomeScreen(
                 item {
                     Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            picker()
                             Text(LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                             Text("把生活过得有序", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
@@ -172,7 +229,7 @@ private fun HomeScreen(
                             Text("我的清单", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                             Secondary(if (sync?.retrying == true) "网络暂不可用，已保存的内容仍可查看" else "按自己的节奏，一件一件来")
                         }
-                        IconButton({ managesTags = true }, enabled = ready,
+                        IconButton({ managesTags = true }, enabled = ready && groupID.isEmpty(),
                             modifier = Modifier.size(40.dp).background(MaterialTheme.colorScheme.surface, CircleShape)) {
                             Icon(Icons.AutoMirrored.Outlined.Label, "管理标签", Modifier.size(20.dp))
                         }
@@ -202,15 +259,18 @@ private fun HomeScreen(
                 else if (visible.isEmpty()) item {
                     EmptyTasks(search.isEmpty() && selectedTag == null, filter)
                 } else items(visible, key = Todo::id) { todo ->
-                    TaskCard(todo, tags, onToggle = { play { repository.setCompleted(!todo.isCompleted, todo.id) } },
-                        onEdit = { editor = TaskEditorRoute(todo) }, onDelete = { deleting = todo })
+                    TaskCard(todo, tags, writable, todo.ownerID.isEmpty() || todo.ownerID == uid, onToggle = { play { repository.setState(if (todo.isCompleted) "open" else "completed", todo.id) } },
+                        onEdit = { editor = TaskEditorRoute(todo) }, onDelete = { deleting = todo },
+                        onState = { state -> play { repository.setState(state, todo.id) } },
+                        onPin = { play { repository.stamp("todos", todo.id, "pinned_at", todo.pinnedAt.isEmpty()) } },
+                        onArchive = { play { repository.stamp("todos", todo.id, "archived_at", !todo.isArchived) } })
                     Spacer(Modifier.height(10.dp))
                 }
             }
         }
         Button({ editor = TaskEditorRoute(null) },
             Modifier.align(Alignment.BottomEnd).padding(end = 22.dp, bottom = 10.dp).shadow(8.dp, CircleShape),
-            enabled = ready, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            enabled = writable, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White)) {
             Icon(Icons.Default.Add, null, Modifier.size(18.dp))
             Spacer(Modifier.width(5.dp))
@@ -218,10 +278,16 @@ private fun HomeScreen(
         }
     }
 
-    editor?.let { route -> TaskEditor(route.todo, tags, { editor = null }) { title, note, ids ->
-        repository.saveTask(route.todo?.id, title, note, ids)
-        editor = null
-    } }
+    editor?.let { route ->
+        val todo = route.todo
+        val owner = todo == null || todo.ownerID.isEmpty() || todo.ownerID == uid
+        val existing = snapshot?.reminders.orEmpty().firstOrNull { it.kind == "task" && it.record == todo?.id }
+        TaskEditor(todo, tags, writable && todo?.isArchived != true, owner, existing?.rule.orEmpty(), { editor = null }) { title, note, ids, schedule ->
+            repository.saveTask(todo?.id, title, note, ids, schedule, groupID, owner)
+            if (!owner) repository.setReminder("task", requireNotNull(todo).id, if (schedule.kind == "none") "" else schedule.reminder, existing)
+            editor = null
+        }
+    }
     if (managesTags) TagManager(tags, { managesTags = false }, repository::saveTag, repository::deleteTag)
     deleting?.let { todo ->
         ConfirmDelete("删除任务？", "“${todo.title}”将从清单中移除。", "删除任务", { deleting = null }) {
@@ -286,12 +352,12 @@ private fun EmptyTasks(noQuery: Boolean, filter: TaskFilter) {
 }
 
 @Composable
-private fun TaskCard(todo: Todo, tags: List<Tag>, onToggle: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun TaskCard(todo: Todo, tags: List<Tag>, writable: Boolean, canDelete: Boolean, onToggle: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, onState: (String) -> Unit, onPin: () -> Unit, onArchive: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(18.dp)).padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-        IconButton(onToggle, Modifier.size(36.dp)) {
+        IconButton(onToggle, Modifier.size(36.dp), enabled = writable && !todo.isArchived) {
             Icon(if (todo.isCompleted) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
                 if (todo.isCompleted) "恢复任务" else "完成任务",
                 tint = if (todo.isCompleted) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.5f))
@@ -300,17 +366,25 @@ private fun TaskCard(todo: Todo, tags: List<Tag>, onToggle: () -> Unit, onEdit: 
             Text(todo.title, fontWeight = FontWeight.SemiBold,
                 textDecoration = if (todo.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
                 color = if (todo.isCompleted) colors.onSurfaceVariant else colors.onSurface)
+            Secondary(listOfNotNull("置顶".takeIf { todo.pinnedAt.isNotEmpty() }, taskStates[todo.status], todo.schedule.start.takeIf { it.isNotBlank() }).joinToString(" · "))
             if (todo.note.isNotEmpty()) Text(todo.note, maxLines = 2, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             val linked = tags.filter { it.id in todo.tagIDs }
             if (linked.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 linked.forEach { TagPill(it) }
             }
         }
-        Box {
+        if (writable) Box {
             IconButton({ menu = true }, Modifier.size(36.dp)) { Icon(Icons.Default.MoreHoriz, "任务操作", tint = colors.onSurfaceVariant) }
             DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("编辑任务") }, { menu = false; onEdit() }, leadingIcon = { Icon(Icons.Default.Edit, null) })
-                DropdownMenuItem({ Text("删除任务", color = colors.error) }, { menu = false; onDelete() }, leadingIcon = { Icon(Icons.Default.Delete, null) })
+                if (!todo.isArchived) {
+                    DropdownMenuItem({ Text("编辑任务") }, { menu = false; onEdit() }, leadingIcon = { Icon(Icons.Default.Edit, null) })
+                    taskStates.filterKeys { it != todo.status }.forEach { (value, title) ->
+                        DropdownMenuItem({ Text("设为$title") }, { menu = false; onState(value) })
+                    }
+                    DropdownMenuItem({ Text(if (todo.pinnedAt.isEmpty()) "置顶" else "取消置顶") }, { menu = false; onPin() })
+                }
+                DropdownMenuItem({ Text(if (todo.isArchived) "恢复" else "归档") }, { menu = false; onArchive() })
+                if (canDelete) DropdownMenuItem({ Text("删除任务", color = colors.error) }, { menu = false; onDelete() }, leadingIcon = { Icon(Icons.Default.Delete, null) })
             }
         }
     }

@@ -1,0 +1,26 @@
+version: 1
+streams:
+  todos:
+    auto_subscribe: true
+    query: |
+      SELECT id, title, note, status, completed_at, created, tag_ids, schedule_kind, starts_at, ends_at, time_zone, reminder, status_at, pinned_at, archived_at, group_id, _created_by AS owner_id FROM todos WHERE (group_id = '' AND _created_by = auth.user_id()) OR group_id IN (SELECT id FROM withday_groups WHERE _created_by = auth.user_id() OR id IN (SELECT group_id FROM withday_invites WHERE invited_user_id = auth.user_id() AND status = 'accepted'))
+  countdowns:
+    auto_subscribe: true
+    query: |
+      SELECT id, title, note, target_date, category, color, created, calendar_type, repeat_rule, reminder, pinned_at, archived_at, group_id, _created_by AS owner_id FROM countdowns WHERE (group_id = '' AND _created_by = auth.user_id()) OR group_id IN (SELECT id FROM withday_groups WHERE _created_by = auth.user_id() OR id IN (SELECT group_id FROM withday_invites WHERE invited_user_id = auth.user_id() AND status = 'accepted'))
+  tags:
+    auto_subscribe: true
+    query: |
+      SELECT id, name, color FROM tags WHERE _created_by = auth.user_id()
+  withday_groups:
+    auto_subscribe: true
+    query: |
+      SELECT id, name, detail, dissolved_at, _created_by AS owner_id FROM withday_groups WHERE id IN (SELECT id FROM withday_groups WHERE _created_by = auth.user_id() OR id IN (SELECT group_id FROM withday_invites WHERE invited_user_id = auth.user_id() AND status = 'accepted'))
+  withday_reminders:
+    auto_subscribe: true
+    query: |
+      SELECT id, record_id, kind, rule FROM withday_reminders WHERE _created_by = auth.user_id()
+  withday_invites:
+    auto_subscribe: true
+    query: |
+      SELECT id, group_id, group_name, invited_user_id, status, _created_by AS inviter_id FROM withday_invites WHERE invited_user_id = auth.user_id() OR group_id IN (SELECT id FROM withday_groups WHERE _created_by = auth.user_id()) OR (status = 'accepted' AND group_id IN (SELECT id FROM withday_groups WHERE _created_by = auth.user_id() OR id IN (SELECT group_id FROM withday_invites WHERE invited_user_id = auth.user_id() AND status = 'accepted')))

@@ -1,0 +1,265 @@
+[
+  {
+    "id": "wdgroups0000001",
+    "name": "withday_groups",
+    "type": "base",
+    "fields": [
+      {
+        "id": "wd_withd_00",
+        "name": "name",
+        "type": "text",
+        "max": 80,
+        "required": true
+      },
+      {
+        "id": "wd_withd_01",
+        "name": "detail",
+        "type": "text",
+        "max": 2000
+      },
+      {
+        "id": "wd_withd_02",
+        "name": "dissolved_at",
+        "type": "text",
+        "max": 200
+      }
+    ],
+    "listRule": "@request.auth.id != '' && (_created_by = @request.auth.id || (withday_invites_via_group_id.invited_user_id ?= @request.auth.id && withday_invites_via_group_id.status ?= 'accepted'))",
+    "viewRule": "@request.auth.id != '' && (_created_by = @request.auth.id || (withday_invites_via_group_id.invited_user_id ?= @request.auth.id && withday_invites_via_group_id.status ?= 'accepted'))",
+    "createRule": "@request.auth.id != '' && _created_by = @request.auth.id && dissolved_at = ''",
+    "updateRule": "@request.auth.id != '' && _created_by = @request.auth.id",
+    "deleteRule": "@request.auth.id != '' && _created_by = @request.auth.id && dissolved_at != ''"
+  },
+  {
+    "id": "wdinvites0000001",
+    "name": "withday_invites",
+    "type": "base",
+    "fields": [
+      {
+        "id": "wd_withd_00",
+        "name": "group_id",
+        "type": "relation",
+        "collectionId": "wdgroups0000001",
+        "maxSelect": 1,
+        "cascadeDelete": true,
+        "required": true
+      },
+      {
+        "id": "wd_withd_01",
+        "name": "invited_user_id",
+        "type": "text",
+        "max": 80,
+        "required": true
+      },
+      {
+        "id": "wd_withd_02",
+        "name": "group_name",
+        "type": "text",
+        "max": 80,
+        "required": true
+      },
+      {
+        "id": "wd_withd_03",
+        "name": "status",
+        "type": "text",
+        "max": 200,
+        "required": true,
+        "pattern": "^(pending|accepted|declined|cancelled|revoked|left)$"
+      }
+    ],
+    "listRule": "@request.auth.id != '' && (group_id._created_by = @request.auth.id || invited_user_id = @request.auth.id || (status = 'accepted' && (group_id._created_by = @request.auth.id || (group_id.withday_invites_via_group_id.invited_user_id ?= @request.auth.id && group_id.withday_invites_via_group_id.status ?= 'accepted'))))",
+    "viewRule": "@request.auth.id != '' && (group_id._created_by = @request.auth.id || invited_user_id = @request.auth.id || (status = 'accepted' && (group_id._created_by = @request.auth.id || (group_id.withday_invites_via_group_id.invited_user_id ?= @request.auth.id && group_id.withday_invites_via_group_id.status ?= 'accepted'))))",
+    "createRule": "@request.auth.id != '' && _created_by = @request.auth.id && group_id._created_by = @request.auth.id && group_id.dissolved_at = '' && group_name = group_id.name && invited_user_id != @request.auth.id && status = 'pending' && @collection.users.id ?= invited_user_id",
+    "updateRule": "@request.auth.id != '' && @request.body.group_id:changed = false && @request.body.invited_user_id:changed = false && @request.body.group_name:changed = false && ((status = 'pending' && ((group_id._created_by = @request.auth.id && @request.body.status = 'cancelled') || (invited_user_id = @request.auth.id && (@request.body.status = 'declined' || (group_id.dissolved_at = '' && @request.body.status = 'accepted'))))) || (status = 'accepted' && ((group_id._created_by = @request.auth.id && @request.body.status = 'revoked') || (invited_user_id = @request.auth.id && @request.body.status = 'left'))))",
+    "deleteRule": null,
+    "indexes": [
+      "CREATE UNIQUE INDEX idx_withday_invite_active ON withday_invites (group_id, invited_user_id) WHERE status = 'pending' OR status = 'accepted'"
+    ]
+  },
+  {
+    "id": "wdmembers000001",
+    "name": "withday_members",
+    "type": "base",
+    "fields": [
+      {
+        "id": "wd_withd_00",
+        "name": "group_id",
+        "type": "relation",
+        "collectionId": "wdgroups0000001",
+        "maxSelect": 1,
+        "cascadeDelete": true,
+        "required": true
+      },
+      {
+        "id": "wd_withd_01",
+        "name": "user_id",
+        "type": "text",
+        "max": 80,
+        "required": true
+      }
+    ],
+    "listRule": null,
+    "viewRule": null,
+    "createRule": null,
+    "updateRule": null,
+    "deleteRule": null
+  },
+  {
+    "id": "wdreminders0001",
+    "name": "withday_reminders",
+    "type": "base",
+    "fields": [
+      {
+        "id": "wd_withd_00",
+        "name": "record_id",
+        "type": "text",
+        "max": 100,
+        "required": true
+      },
+      {
+        "id": "wd_withd_01",
+        "name": "kind",
+        "type": "text",
+        "max": 200,
+        "required": true,
+        "pattern": "^(task|countdown)$"
+      },
+      {
+        "id": "wd_withd_02",
+        "name": "rule",
+        "type": "text",
+        "max": 40,
+        "required": true,
+        "pattern": "^(off|before:[0-9]{1,5}|morning:[0-9]{1,5}|at:[0-9]{1,10}|[1237])$"
+      }
+    ],
+    "listRule": "@request.auth.id != '' && _created_by = @request.auth.id",
+    "viewRule": "@request.auth.id != '' && _created_by = @request.auth.id",
+    "createRule": "@request.auth.id != '' && _created_by = @request.auth.id",
+    "updateRule": "@request.auth.id != '' && _created_by = @request.auth.id && @request.body.record_id:changed = false && @request.body.kind:changed = false",
+    "deleteRule": "@request.auth.id != '' && _created_by = @request.auth.id",
+    "indexes": [
+      "CREATE UNIQUE INDEX idx_withday_reminder ON withday_reminders (_created_by, kind, record_id)"
+    ]
+  },
+  {
+    "id": "demotodos000001",
+    "name": "todos",
+    "type": "base",
+    "fields": [
+      {
+        "id": "wd_todos_00",
+        "name": "group_id",
+        "type": "relation",
+        "collectionId": "wdgroups0000001",
+        "maxSelect": 1,
+        "cascadeDelete": true,
+        "required": false
+      },
+      {
+        "id": "wd_todos_01",
+        "name": "schedule_kind",
+        "type": "text",
+        "max": 200
+      },
+      {
+        "id": "wd_todos_02",
+        "name": "starts_at",
+        "type": "text",
+        "max": 200
+      },
+      {
+        "id": "wd_todos_03",
+        "name": "ends_at",
+        "type": "text",
+        "max": 200
+      },
+      {
+        "id": "wd_todos_04",
+        "name": "time_zone",
+        "type": "text",
+        "max": 200
+      },
+      {
+        "id": "wd_todos_05",
+        "name": "reminder",
+        "type": "text",
+        "max": 200
+      },
+      {
+        "id": "wd_todos_06",
+        "name": "status_at",
+        "type": "text",
+        "max": 200
+      },
+      {
+        "id": "wd_todos_07",
+        "name": "pinned_at",
+        "type": "text",
+        "max": 200
+      },
+      {
+        "id": "wd_todos_08",
+        "name": "archived_at",
+        "type": "text",
+        "max": 200
+      }
+    ],
+    "listRule": "@request.auth.id != '' && ((group_id = '' && _created_by = @request.auth.id) || (group_id != '' && (group_id._created_by = @request.auth.id || (group_id.withday_invites_via_group_id.invited_user_id ?= @request.auth.id && group_id.withday_invites_via_group_id.status ?= 'accepted'))))",
+    "viewRule": "@request.auth.id != '' && ((group_id = '' && _created_by = @request.auth.id) || (group_id != '' && (group_id._created_by = @request.auth.id || (group_id.withday_invites_via_group_id.invited_user_id ?= @request.auth.id && group_id.withday_invites_via_group_id.status ?= 'accepted'))))",
+    "createRule": "@request.auth.id != '' && ((group_id = '' && _created_by = @request.auth.id) || (group_id != '' && (group_id._created_by = @request.auth.id || (group_id.withday_invites_via_group_id.invited_user_id ?= @request.auth.id && group_id.withday_invites_via_group_id.status ?= 'accepted')))) && (group_id = '' || group_id.dissolved_at = '') && _created_by = @request.auth.id && (group_id = '' || tag_ids:length = 0)",
+    "updateRule": "@request.auth.id != '' && ((group_id = '' && _created_by = @request.auth.id) || (group_id != '' && (group_id._created_by = @request.auth.id || (group_id.withday_invites_via_group_id.invited_user_id ?= @request.auth.id && group_id.withday_invites_via_group_id.status ?= 'accepted')))) && (group_id = '' || group_id.dissolved_at = '') && @request.body.group_id:changed = false && (_created_by = @request.auth.id || @request.body.reminder:changed = false) && (group_id = '' || @request.body.tag_ids:changed = false)",
+    "deleteRule": "@request.auth.id != '' && ((group_id = '' && _created_by = @request.auth.id) || (group_id != '' && (group_id._created_by = @request.auth.id || (group_id.withday_invites_via_group_id.invited_user_id ?= @request.auth.id && group_id.withday_invites_via_group_id.status ?= 'accepted')))) && (group_id = '' || group_id.dissolved_at = '') && _created_by = @request.auth.id"
+  },
+  {
+    "id": "countdowns00001",
+    "name": "countdowns",
+    "type": "base",
+    "fields": [
+      {
+        "id": "wd_count_00",
+        "name": "group_id",
+        "type": "relation",
+        "collectionId": "wdgroups0000001",
+        "maxSelect": 1,
+        "cascadeDelete": true,
+        "required": false
+      },
+      {
+        "id": "wd_count_01",
+        "name": "calendar_type",
+        "type": "text",
+        "max": 200
+      },
+      {
+        "id": "wd_count_02",
+        "name": "repeat_rule",
+        "type": "text",
+        "max": 200
+      },
+      {
+        "id": "wd_count_03",
+        "name": "reminder",
+        "type": "text",
+        "max": 200
+      },
+      {
+        "id": "wd_count_04",
+        "name": "pinned_at",
+        "type": "text",
+        "max": 200
+      },
+      {
+        "id": "wd_count_05",
+        "name": "archived_at",
+        "type": "text",
+        "max": 200
+      }
+    ],
+    "listRule": "@request.auth.id != '' && ((group_id = '' && _created_by = @request.auth.id) || (group_id != '' && (group_id._created_by = @request.auth.id || (group_id.withday_invites_via_group_id.invited_user_id ?= @request.auth.id && group_id.withday_invites_via_group_id.status ?= 'accepted'))))",
+    "viewRule": "@request.auth.id != '' && ((group_id = '' && _created_by = @request.auth.id) || (group_id != '' && (group_id._created_by = @request.auth.id || (group_id.withday_invites_via_group_id.invited_user_id ?= @request.auth.id && group_id.withday_invites_via_group_id.status ?= 'accepted'))))",
+    "createRule": "@request.auth.id != '' && ((group_id = '' && _created_by = @request.auth.id) || (group_id != '' && (group_id._created_by = @request.auth.id || (group_id.withday_invites_via_group_id.invited_user_id ?= @request.auth.id && group_id.withday_invites_via_group_id.status ?= 'accepted')))) && (group_id = '' || group_id.dissolved_at = '') && _created_by = @request.auth.id",
+    "updateRule": "@request.auth.id != '' && ((group_id = '' && _created_by = @request.auth.id) || (group_id != '' && (group_id._created_by = @request.auth.id || (group_id.withday_invites_via_group_id.invited_user_id ?= @request.auth.id && group_id.withday_invites_via_group_id.status ?= 'accepted')))) && (group_id = '' || group_id.dissolved_at = '') && @request.body.group_id:changed = false && (_created_by = @request.auth.id || @request.body.reminder:changed = false)",
+    "deleteRule": "@request.auth.id != '' && ((group_id = '' && _created_by = @request.auth.id) || (group_id != '' && (group_id._created_by = @request.auth.id || (group_id.withday_invites_via_group_id.invited_user_id ?= @request.auth.id && group_id.withday_invites_via_group_id.status ?= 'accepted')))) && (group_id = '' || group_id.dissolved_at = '')"
+  }
+]

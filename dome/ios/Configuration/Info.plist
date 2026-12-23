@@ -9,6 +9,8 @@
     </dict>
     <key>SyncServerURL</key>
     <string>$(SYNC_SERVER_URL)</string>
+    <key>NSCameraUsageDescription</key>
+    <string>扫描用户二维码以发送分组邀请</string>
     <key>UILaunchScreen</key>
     <dict/>
 </dict>

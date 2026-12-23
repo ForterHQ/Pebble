@@ -18,6 +18,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.key
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,23 +41,36 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        NotificationRoutes.accept(intent)
         model.finishApple(intent.data)
         network.registerDefaultNetworkCallback(connectivity)
         setContent {
-            val dark = isSystemInDarkTheme()
+            val membership = remember { DayMembership(this) }
+            var paywall by remember { mutableStateOf(false) }
+            DisposableEffect(membership) { onDispose { membership.close() } }
+            LaunchedEffect(membership) { membership.refresh() }
+            val preferences = remember { DayNotifications.preferences(this) }
+            var appearance by remember { mutableStateOf(preferences.getString("appearance", "system") ?: "system") }
+            val dark = appearance == "dark" || (appearance == "system" && isSystemInDarkTheme())
             val colors = if (dark) darkColorScheme(primary = Color(0xffa2cbb8), background = Color(0xff101112), surface = Color(0xff222325))
                 else lightColorScheme(primary = Accent, background = Color(0xfff2f2f7), surface = Color.White)
+            CompositionLocalProvider(LocalDayMembership provides membership, LocalMembershipPrompt provides { paywall = true }) {
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize(), color = colors.background) {
                     Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
                         val user = model.user
+                        LaunchedEffect(user == null, model.restoring) {
+                            if (!model.restoring && user == null) DayNotifications.install(this@MainActivity, emptyList())
+                        }
                         when {
                             model.restoring -> Loading("正在恢复登录")
-                            user != null -> key(model.pebble, user) { SignedInScreen(model, user) }
+                            user != null -> key(model.pebble, user) { SignedInScreen(model, user, appearance) { appearance = it; preferences.edit().putString("appearance", it).apply() } }
                             else -> key(model.endpoint) { AuthenticationScreen(model) { startActivity(Intent(Intent.ACTION_VIEW, it)) } }
                         }
                     }
                 }
+                if (paywall) MembershipDialog(membership) { paywall = false }
+            }
             }
         }
     }
@@ -58,6 +78,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        NotificationRoutes.accept(intent)
         model.finishApple(intent.data)
     }
 

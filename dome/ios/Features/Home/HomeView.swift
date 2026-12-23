@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct HomeView: View {
-    @Environment(SessionModel.self) private var session
-    @State private var store = TodoStore()
+    let store: TodoStore
     @State private var search = ""
     @State private var selectedTagID: String?
     @State private var filter: TaskFilter = .active
@@ -10,15 +9,20 @@ struct HomeView: View {
     @State private var editor: TaskRoute?
     @State private var deleteCandidate: Todo?
 
-    private var openCount: Int { store.todos.filter { !$0.isCompleted }.count }
-    private var doneCount: Int { store.todos.count - openCount }
+    private var currentTodos: [Todo] { store.groupTodos.filter { !$0.isArchived } }
+    private var openCount: Int { currentTodos.filter { !$0.state.finished }.count }
+    private var doneCount: Int { currentTodos.filter(\.isCompleted).count }
     private var visibleTodos: [Todo] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return store.todos.filter { todo in
-            (filter == .all || (filter == .done) == todo.isCompleted)
+        return store.groupTodos.filter { todo in
+            (filter == .archive ? todo.isArchived : !todo.isArchived)
+                && (filter != .active || !todo.state.finished)
+                && (filter != .done || todo.isCompleted)
+                && (filter != .closed || todo.state == .closed)
                 && (selectedTagID.map { todo.tagIDs.contains($0) } ?? true)
                 && (query.isEmpty || todo.title.localizedCaseInsensitiveContains(query) || todo.note.localizedCaseInsensitiveContains(query))
         }.sorted {
+            if $0.pinnedAt != $1.pinnedAt { return $0.pinnedAt > $1.pinnedAt }
             if $0.isCompleted != $1.isCompleted { return !$0.isCompleted }
             if $0.created != $1.created { return $0.created > $1.created }
             return $0.id < $1.id
@@ -52,18 +56,23 @@ struct HomeView: View {
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
                 }
-                .disabled(!store.ready)
+                .disabled(!store.writable)
             }
             .padding(.horizontal, 22).padding(.bottom, 10)
         }
         .refreshable { await store.refresh() }
-        .task { await store.observe(session: session) }
         .sheet(isPresented: $showTagManager) {
             TagManagerSheet(tags: store.tags, onSave: store.saveTag, onDelete: store.deleteTag)
         }
         .sheet(item: $editor) { route in
-            TaskEditorSheet(todo: route.todo, tags: store.tags) { title, note, ids in
-                try await store.saveTask(id: route.todo?.id, title: title, note: note, tagIDs: ids)
+            let canSetDefault = route.todo.map { $0.ownerID.isEmpty || $0.ownerID == store.userID } ?? true
+            let override = route.todo.flatMap { store.reminderOverride(kind: "task", id: $0.id) }
+            TaskEditorSheet(todo: route.todo, tags: store.groupID.isEmpty ? store.tags : [], readOnly: !store.writable || route.todo?.isArchived == true,
+                            reminderOverride: override?.rule, canSetDefault: canSetDefault) { title, note, ids, schedule in
+                try await store.saveTask(id: route.todo?.id, title: title, note: note, tagIDs: ids, schedule: schedule, groupID: store.groupID, writeDefaultReminder: canSetDefault)
+                if !canSetDefault, let todo = route.todo {
+                    try await store.setReminder(kind: "task", id: todo.id, rule: schedule.kind == .none ? "" : schedule.reminder)
+                }
                 editor = nil
             }
         }
@@ -83,6 +92,7 @@ struct HomeView: View {
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 7) {
+                WorkspacePicker(store: store)
                 Text(Date.now.formatted(.dateTime.month(.wide).day().weekday(.wide)))
                     .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                 Text("把生活过得有序")
@@ -105,16 +115,16 @@ struct HomeView: View {
         HStack(spacing: 18) {
             ZStack {
                 Circle().stroke(.white.opacity(0.18), lineWidth: 7)
-                Circle().trim(from: 0, to: store.todos.isEmpty ? 0 : CGFloat(doneCount) / CGFloat(store.todos.count))
+                Circle().trim(from: 0, to: store.groupTodos.isEmpty ? 0 : CGFloat(doneCount) / CGFloat(store.groupTodos.count))
                     .stroke(.white, style: StrokeStyle(lineWidth: 7, lineCap: .round)).rotationEffect(.degrees(-90))
                 Image(systemName: "checkmark").font(.title3.weight(.bold)).foregroundStyle(.white)
             }
             .frame(width: 62, height: 62)
             VStack(alignment: .leading, spacing: 5) {
                 Text("你的进度").font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.75))
-                Text(store.todos.isEmpty ? "从一件小事开始" : "已完成 \(doneCount) 件")
+                Text(store.groupTodos.isEmpty ? "从一件小事开始" : "已完成 \(doneCount) 件")
                     .font(.title3.weight(.bold)).foregroundStyle(.white)
-                Text(store.todos.isEmpty ? "记录下来，就有了方向" : "还有 \(openCount) 件待完成")
+                Text(store.groupTodos.isEmpty ? "记录下来，就有了方向" : "还有 \(openCount) 件待完成")
                     .font(.caption).foregroundStyle(.white.opacity(0.78))
             }
             Spacer()
@@ -137,7 +147,7 @@ struct HomeView: View {
                 Button { showTagManager = true } label: {
                     Image(systemName: "tag").font(.subheadline.weight(.semibold))
                         .frame(width: 40, height: 40).background(Palette.surface, in: Circle())
-                }.disabled(!store.ready).accessibilityLabel("管理标签")
+                }.disabled(!store.ready || !store.groupID.isEmpty).accessibilityLabel("管理标签")
             }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -162,17 +172,20 @@ struct HomeView: View {
                 Text("\(visibleTodos.count)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
             }.padding(.top, 5)
-            if store.loading && store.todos.isEmpty {
+            if store.loading && store.groupTodos.isEmpty {
                 ProgressView("正在载入清单…").frame(maxWidth: .infinity).padding(35)
             } else if visibleTodos.isEmpty {
                 emptyState
             } else {
                 LazyVStack(spacing: 10) {
                     ForEach(visibleTodos) { todo in
-                        TaskCard(todo: todo, tags: store.tags,
+                        TaskCard(todo: todo, tags: store.tags, writable: store.writable, canDelete: todo.ownerID.isEmpty || todo.ownerID == store.userID,
                                  onToggle: { Task { await store.toggle(todo) } },
                                  onEdit: { editor = TaskRoute(todo: todo) },
-                                 onDelete: { deleteCandidate = todo })
+                                 onDelete: { deleteCandidate = todo },
+                                 onState: { state in Task { await store.setState(state, todo) } },
+                                 onPin: { Task { await store.stamp("todos", todo.id, "pinned_at", enabled: !todo.isPinned) } },
+                                 onArchive: { Task { await store.stamp("todos", todo.id, "archived_at", enabled: !todo.isArchived) } })
                     }
                 }
             }
@@ -205,8 +218,8 @@ struct HomeView: View {
 }
 
 private enum TaskFilter: String, CaseIterable, Identifiable {
-    case active, all, done
+    case active, all, done, closed, archive
     var id: String { rawValue }
-    var title: String { switch self { case .active: "待完成"; case .all: "全部任务"; case .done: "已完成" } }
+    var title: String { switch self { case .active: "待完成"; case .all: "全部任务"; case .done: "已完成"; case .closed: "已关闭"; case .archive: "归档" } }
 }
 private struct TaskRoute: Identifiable { let id = UUID(); let todo: Todo? }

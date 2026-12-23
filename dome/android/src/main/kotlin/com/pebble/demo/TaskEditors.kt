@@ -24,17 +24,18 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun TaskEditor(todo: Todo?, tags: List<Tag>, dismiss: () -> Unit, save: suspend (String, String, Set<String>) -> Unit) {
+internal fun TaskEditor(todo: Todo?, tags: List<Tag>, writable: Boolean, owner: Boolean, override: String, dismiss: () -> Unit, save: suspend (String, String, Set<String>, TaskSchedule) -> Unit) {
     val scope = rememberCoroutineScope()
     var title by rememberSaveable { mutableStateOf(todo?.title.orEmpty()) }
     var note by rememberSaveable { mutableStateOf(todo?.note.orEmpty()) }
+    var schedule by remember { mutableStateOf((todo?.schedule ?: TaskSchedule()).let { if (owner) it else it.copy(reminder = override) }) }
     var chosen by rememberSaveable { mutableStateOf(ArrayList(todo?.tagIDs.orEmpty())) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    EditorSheet(if (todo == null) "新建任务" else "编辑任务", saving, title.isNotBlank(), dismiss, {
+    EditorSheet(if (todo == null) "新建任务" else if (writable) "编辑任务" else "任务详情", saving, writable && title.isNotBlank() && schedule.valid, dismiss, {
         if (!saving) scope.launch {
             saving = true
-            try { save(title, note, chosen.toSet()) }
+            try { save(title, note, chosen.toSet(), schedule) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { error = failure.message }
             finally { saving = false }
@@ -42,17 +43,20 @@ internal fun TaskEditor(todo: Todo?, tags: List<Tag>, dismiss: () -> Unit, save:
     }) {
         SectionLabel("任务内容")
         Panel {
-            TextField(title, { title = it; error = null }, Modifier.fillMaxWidth(), enabled = !saving, singleLine = true,
+            TextField(title, { title = it; error = null }, Modifier.fillMaxWidth(), enabled = !saving, readOnly = !writable, singleLine = true,
                 placeholder = { Text("想做什么？", fontWeight = FontWeight.SemiBold) }, colors = sheetTextColors())
             HorizontalDivider()
-            TextField(note, { note = it }, Modifier.fillMaxWidth(), enabled = !saving, minLines = 3, maxLines = 6,
+            TextField(note, { note = it }, Modifier.fillMaxWidth(), enabled = !saving, readOnly = !writable, minLines = 3, maxLines = 6,
                 placeholder = { Text("添加备注（可选）") }, colors = sheetTextColors())
         }
+        SectionLabel("日期与提醒")
+        if (writable) TaskScheduleEditor(schedule, owner) { schedule = it }
+        else if (schedule.kind != "none") Secondary(listOf(schedule.start, schedule.end.takeIf { schedule.kind == "range" }.orEmpty(), schedule.zone).filter { it.isNotBlank() }.joinToString(" · "))
         SectionLabel("标签 · 可多选")
         Panel {
             if (tags.isEmpty()) Secondary("还没有标签，可以先在清单中创建。", Modifier.padding(vertical = 8.dp))
             for (tag in tags) Row(
-                Modifier.fillMaxWidth().clickable(enabled = !saving) {
+                Modifier.fillMaxWidth().clickable(enabled = !saving && writable) {
                     chosen = ArrayList(chosen).apply { if (!remove(tag.id)) add(tag.id) }
                 }.padding(vertical = 9.dp).semantics { selected = tag.id in chosen },
                 verticalAlignment = Alignment.CenterVertically,

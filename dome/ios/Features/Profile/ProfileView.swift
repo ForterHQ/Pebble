@@ -3,6 +3,7 @@ import SwiftUI
 import PebbleSDK
 
 struct ProfileView: View {
+    let store: TodoStore
     @Environment(SessionModel.self) private var model
     #if DEBUG
     @State private var configuring = false
@@ -12,6 +13,16 @@ struct ProfileView: View {
         List {
             if let user = model.user {
                 ProfileIdentityView(user: user)
+                NavigationLink { PersonalInviteCode(userID: user.id) } label: { Label("我的二维码", systemImage: "qrcode") }
+                ShareLink(item: user.id) { Label("用户 ID：\(user.id)", systemImage: "person.text.rectangle") }
+            }
+            Section {
+                NavigationLink { InvitationInbox(store: store) } label: {
+                    Label(store.incomingInvites.isEmpty ? "分组邀请" : "分组邀请（\(store.incomingInvites.count)）", systemImage: "envelope")
+                }
+                NavigationLink { DayMembershipView() } label: { Label("会员订阅", systemImage: "crown") }
+                NavigationLink { DayNotificationSettings() } label: { Label("通知设置", systemImage: "bell") }
+                NavigationLink { DemoAppearanceSettings() } label: { Label("主题", systemImage: "paintpalette") }
             }
             #if DEBUG
             Section {
@@ -107,5 +118,18 @@ struct ProfileAvatar: View {
                 downloadedImage = nil
             }
         }
+    }
+}
+
+private struct DemoAppearanceSettings: View {
+    @AppStorage("withday.demo.appearance") private var appearance = "system"
+    var body: some View {
+        Form {
+            Picker("颜色模式", selection: $appearance) {
+                Text("跟随系统").tag("system")
+                Text("浅色").tag("light")
+                Text("深色").tag("dark")
+            }.pickerStyle(.inline)
+        }.navigationTitle("主题")
     }
 }

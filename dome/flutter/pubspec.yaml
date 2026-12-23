@@ -15,6 +15,12 @@ dependencies:
     path: ../../sdk/flutter
   sign_in_with_apple: ^8.2.0
   url_launcher: ^6.3.3
+  timezone: ^0.10.1
+  shared_preferences: ^2.5.5
+  flutter_local_notifications: ^19.5.0
+  in_app_purchase: ^3.3.2
+  mobile_scanner: ^7.2.0
+  qr_flutter: ^4.1.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
