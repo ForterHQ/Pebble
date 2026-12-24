@@ -140,7 +140,7 @@ func TestInvalidBrandingAndDisabledMethodDeliveryTest(t *testing.T) {
 		t.Fatal(out.Body)
 	}
 	payload := map[string]string{"channel": "email", "purpose": "login", "target": "server-test@example.test", "locale": "en"}
-	if out := call(t, h, "/api/auth/v1/challenges", payload, nil); out.Code != 400 {
+	if out := call(t, h, "/api/auth/v1/otp/send", payload, nil); out.Code != 400 {
 		t.Fatal("disabled login allowed app challenges")
 	}
 	if out := adminCall(t, s, h, "test-delivery", payload); out.Code != 200 {

@@ -294,8 +294,8 @@ func TestEnumArraysUseTypedDownloadProjection(t *testing.T) {
 	defer db.Close()
 
 	for _, statement := range []string{
-		`CREATE TABLE _collections (name TEXT, fields TEXT)`,
-		`INSERT INTO _collections VALUES ('tasks','[{"name":"tags","type":"select","valueType":"int","maxSelect":3}]')`,
+		`CREATE TABLE _collections (name TEXT, fields TEXT, type TEXT, system BOOLEAN)`,
+		`INSERT INTO _collections VALUES ('tasks','[{"name":"tags","type":"select","valueType":"int","maxSelect":3}]', 'base', false)`,
 		`CREATE TABLE tasks (id TEXT PRIMARY KEY, category INTEGER, tags TEXT, ordinary TEXT)`,
 	} {
 		if _, err := writer.NewQuery(statement).Execute(); err != nil {

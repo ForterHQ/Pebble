@@ -5,38 +5,59 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
+	"sort"
 	"strings"
+
+	"github.com/pebble/pebble/core"
 
 	"pebble/server/sync/streams"
 )
 
-// clientSchema reads the managed tables from the SDK's SQLite schema JSON.
-// Raw table SQL and local-only tables belong to the application.
 type clientSchema struct {
-	Tables []struct {
-		Name      string `json:"name"`
-		LocalOnly bool   `json:"local_only"`
-		Columns   []struct {
-			Name string `json:"name"`
-			Type string `json:"type"`
-		} `json:"columns"`
-	} `json:"tables"`
+	Tables    []clientTable    `json:"tables"`
+	Relations []clientRelation `json:"relations,omitempty"`
+	// Local indexes are managed by the SDK.
+	Indexes []struct {
+		Table   string   `json:"table"`
+		Columns []string `json:"columns"`
+	} `json:"indexes,omitempty"`
 }
 
-func validateClientSchema(ctx context.Context, tx *sql.Tx, plan *streams.Plan, schema *clientSchema) error {
-	if schema == nil {
-		return nil
-	}
-	outputs := make(map[string]map[string]map[string]bool)
+type clientRelation struct {
+	Name   string `json:"name"`
+	Source string `json:"source"`
+	Field  string `json:"field"`
+	Target string `json:"target"`
+	Array  bool   `json:"array"`
+}
+
+type clientTable struct {
+	Name      string         `json:"name"`
+	LocalOnly bool           `json:"local_only,omitempty"`
+	Columns   []clientColumn `json:"columns"`
+}
+
+type clientColumn struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	LogicalType string `json:"logical_type"`
+	Writable    *bool  `json:"writable"`
+	Required    *bool  `json:"required,omitempty"`
+	Default     any    `json:"default,omitempty"`
+}
+
+func projectedClientColumns(ctx context.Context, tx *sql.Tx, plan *streams.Plan) (map[string]map[string][]streams.Column, error) {
+	outputs := make(map[string]map[string][]streams.Column)
 	for pattern, queries := range plan.Tables {
 		tables, err := sourceTables(ctx, tx, pattern)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, table := range tables {
 			columns, err := tableColumns(ctx, tx, table)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if len(columns) == 0 {
 				continue
@@ -45,19 +66,38 @@ func validateClientSchema(ctx context.Context, tx *sql.Tx, plan *streams.Plan, s
 				name := query.OutputTableFor(table)
 				fields := outputs[name]
 				if fields == nil {
-					fields = make(map[string]map[string]bool)
+					fields = make(map[string][]streams.Column)
 					outputs[name] = fields
 				}
 				for field, column := range query.ProjectedColumns(columns) {
-					if fields[field] == nil {
-						fields[field] = make(map[string]bool)
-					}
-					if column.Type != "" {
-						fields[field][sqliteType(column)] = true
-					}
+					column.ClientWritable = column.ClientWritable && name == table && field == column.Name
+					fields[field] = append(fields[field], column)
 				}
 			}
 		}
+	}
+	return outputs, nil
+}
+
+func clientColumnType(column streams.Column) string {
+	switch column.LogicalType {
+	case "bool", "enum_int":
+		return "integer"
+	case "json", "geo", "relation_array", "file_array":
+		return "json"
+	case "date", "relation", "enum_text", "enum_int_array", "enum_text_array":
+		return "text"
+	}
+	return sqliteType(column)
+}
+
+func validateClientSchema(ctx context.Context, tx *sql.Tx, plan *streams.Plan, schema *clientSchema) error {
+	if schema == nil || len(schema.Tables) == 0 {
+		return nil
+	}
+	outputs, err := projectedClientColumns(ctx, tx, plan)
+	if err != nil {
+		return err
 	}
 	var issues []error
 	seen := make(map[string]bool)
@@ -75,19 +115,129 @@ func validateClientSchema(ctx context.Context, tx *sql.Tx, plan *streams.Plan, s
 			continue
 		}
 		for _, column := range table.Columns {
-			types, ok := fields[column.Name]
+			source, ok := fields[column.Name]
 			want := strings.ToLower(column.Type)
 			if !ok {
 				issues = append(issues, fmt.Errorf("客户端字段 %s.%s 未包含在同步投影中", table.Name, column.Name))
 				continue
 			}
-			for _, declared := range []string{"integer", "real", "text", "blob"} {
-				if types[declared] && declared != want && !(declared == "integer" && want == "real") {
-					issues = append(issues, fmt.Errorf("客户端字段 %s.%s 声明为 %s，Turso 直接投影类型为 %s",
+			for _, actual := range source {
+				if actual.Type == "" {
+					continue // Expressions do not have a source-column type.
+				}
+				declared := clientColumnType(actual)
+				if declared != want && !(declared == "integer" && want == "real") {
+					issues = append(issues, fmt.Errorf("客户端字段 %s.%s 声明为 %s，同步投影类型为 %s",
 						table.Name, column.Name, column.Type, declared))
+				}
+				if (column.LogicalType != "" || strings.HasPrefix(actual.LogicalType, "enum_")) && actual.LogicalType != column.LogicalType {
+					issues = append(issues, fmt.Errorf("客户端字段 %s.%s 的逻辑类型应为 %s",
+						table.Name, column.Name, actual.LogicalType))
 				}
 			}
 		}
 	}
 	return errors.Join(issues...)
+}
+
+func (s *Store) checkPublishedSchema(ctx context.Context, schema *clientSchema) error {
+	if schema == nil || len(schema.Tables) == 0 {
+		return nil
+	}
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	config, err := readConfig(ctx, tx, active)
+	if err != nil {
+		return err
+	}
+	plan, err := s.planForConfig(config, active)
+	if err != nil {
+		return err
+	}
+	return validateClientSchema(ctx, tx, plan, schema)
+}
+
+func (s *Store) getClientSchema(re *core.RequestEvent) error {
+	ctx := re.Request.Context()
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	config, err := readConfig(ctx, tx, active)
+	if err != nil {
+		return configDeployResult(re, config, err)
+	}
+	plan, err := s.planForConfig(config, active)
+	if err != nil {
+		return err
+	}
+	outputs, err := projectedClientColumns(ctx, tx, plan)
+	if err != nil {
+		return err
+	}
+	manifest := clientSchema{Tables: make([]clientTable, 0, len(outputs))}
+	for name, fields := range outputs {
+		if _, ok := fields["id"]; !ok {
+			continue
+		}
+		table := clientTable{Name: name, Columns: []clientColumn{}}
+		for field, candidates := range fields {
+			if field == "id" {
+				continue
+			}
+			kind, logicalType := "", ""
+			writable := true
+			for _, column := range candidates {
+				writable = writable && column.ClientWritable
+				if column.Type == "" {
+					continue
+				}
+				next := clientColumnType(column)
+				if kind != "" && (kind != next || logicalType != column.LogicalType) {
+					return configError(re, http.StatusUnprocessableEntity, "SYNC_SCHEMA_CONFLICT",
+						fmt.Sprintf("多条同步规则的字段类型不一致：%s.%s", name, field), "")
+				}
+				kind, logicalType = next, column.LogicalType
+			}
+			if kind == "" || kind == "blob" || kind == "numeric" {
+				continue
+			}
+			table.Columns = append(table.Columns, clientColumn{Name: field, Type: kind, LogicalType: logicalType, Writable: &writable})
+			if logicalType == "relation" || logicalType == "relation_array" {
+				targetID := candidates[0].RelationTarget
+				for _, candidate := range candidates[1:] {
+					if candidate.RelationTarget != targetID {
+						targetID = ""
+						break
+					}
+				}
+				if targetID != "" {
+					var target string
+					err := tx.QueryRowContext(ctx, "SELECT name FROM _collections WHERE id=?", targetID).Scan(&target)
+					if err != nil && !errors.Is(err, sql.ErrNoRows) {
+						return err
+					}
+					if _, synced := outputs[target]["id"]; synced {
+						manifest.Relations = append(manifest.Relations, clientRelation{
+							Name: field, Source: name, Field: field, Target: target, Array: candidates[0].RelationMany,
+						})
+					}
+				}
+			}
+		}
+		sort.Slice(table.Columns, func(i, j int) bool { return table.Columns[i].Name < table.Columns[j].Name })
+		manifest.Tables = append(manifest.Tables, table)
+	}
+	sort.Slice(manifest.Tables, func(i, j int) bool { return manifest.Tables[i].Name < manifest.Tables[j].Name })
+	sort.Slice(manifest.Relations, func(i, j int) bool {
+		if manifest.Relations[i].Source != manifest.Relations[j].Source {
+			return manifest.Relations[i].Source < manifest.Relations[j].Source
+		}
+		return manifest.Relations[i].Name < manifest.Relations[j].Name
+	})
+	return re.JSON(http.StatusOK, manifest)
 }

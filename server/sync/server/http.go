@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +39,13 @@ const CreatedByField = "_created_by"
 type MutationError struct {
 	Code    string
 	Message string
+	Fields  []mutationIssue
+}
+
+type mutationIssue struct {
+	Path    string `json:"path"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 func (e *MutationError) Error() string { return e.Message }
@@ -129,7 +137,10 @@ func Bind(e *core.ServeEvent, authentication *auth.Service, input []byte) error 
 	store.bindConfigRoutes(e, input, configuredErr)
 
 	e.Router.POST("/sync/stream", func(re *core.RequestEvent) error {
-		var request syncproto.Request
+		var request struct {
+			syncproto.Request
+			ClientSchema *clientSchema `json:"client_schema"`
+		}
 		if err := decode(re, &request); err != nil || (request.ClientID != "" && !clientIDPattern.MatchString(request.ClientID)) {
 			return re.BadRequestError("同步请求无效", nil)
 		}
@@ -147,8 +158,14 @@ func Bind(e *core.ServeEvent, authentication *auth.Service, input []byte) error 
 		if err != nil {
 			return err
 		}
+		if err := store.checkPublishedSchema(re.Request.Context(), request.ClientSchema); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return configError(re, http.StatusServiceUnavailable, "SYNC_CONFIG_UNAVAILABLE", "当前环境的同步规则尚未发布", "")
+			}
+			return re.JSON(http.StatusUnprocessableEntity, map[string]string{"code": "SYNC_SCHEMA_MISMATCH", "message": err.Error()})
+		}
 		session := re.Get("authSession").(auth.Session)
-		err = store.Stream(re.Request.Context(), principal(info), request, func() (map[string]any, int64, error) {
+		err = store.Stream(re.Request.Context(), principal(info), request.Request, func() (map[string]any, int64, error) {
 			claims, expiry, err := authentication.SyncClaims(re.App, re.Request.Header.Get("Authorization"), session.KeyID)
 			if err != nil {
 				return nil, 0, err
@@ -217,7 +234,7 @@ func Bind(e *core.ServeEvent, authentication *auth.Service, input []byte) error 
 		var rejected *MutationError
 		switch {
 		case errors.As(err, &rejected):
-			return re.JSON(http.StatusUnprocessableEntity, map[string]string{"code": rejected.Code, "message": rejected.Message})
+			return re.JSON(http.StatusUnprocessableEntity, map[string]any{"code": rejected.Code, "message": rejected.Message, "fields": rejected.Fields})
 		case err != nil:
 			re.App.Logger().Error("同步上传失败", "error", err.Error())
 			return re.InternalServerError("上传事务暂不可用", nil)
@@ -315,11 +332,25 @@ func (s *Store) uploadCRUD(app core.App, info *core.RequestInfo, batch syncproto
 		if err != nil {
 			return err
 		}
-		for _, entry := range batch.Entries {
+		for index, entry := range batch.Entries {
+			var err error
 			if !syncWritesEnabled(plan, entry.Table) {
-				return rejectedUpload("SYNC_DISABLED", "集合未启用同步："+entry.Table)
+				err = rejectedUpload("SYNC_DISABLED", "集合未启用同步："+entry.Table)
+			} else {
+				err = applyCRUD(tx, info, entry)
 			}
-			if err := applyCRUD(tx, info, entry); err != nil {
+			var rejection *MutationError
+			if errors.As(err, &rejection) {
+				path := fmt.Sprintf("mutations[%d]", index)
+				if len(rejection.Fields) == 0 {
+					rejection.Fields = []mutationIssue{{Path: path, Code: rejection.Code, Message: rejection.Message}}
+				} else {
+					for i := range rejection.Fields {
+						rejection.Fields[i].Path = path + "." + rejection.Fields[i].Path
+					}
+				}
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -400,7 +431,7 @@ func decodeUploadField(field core.Field, value json.RawMessage) (any, error) {
 }
 
 func applyCRUD(app core.App, info *core.RequestInfo, entry syncproto.Entry) error {
-	if entry.ID == "" || len(entry.ID) > 255 || (entry.Op != "PUT" && entry.Op != "PATCH" && entry.Op != "DELETE") ||
+	if entry.ID == "" || len(entry.ID) > 255 || (entry.Op != "PUT" && entry.Op != "PATCH" && entry.Op != "DELETE" && entry.Op != "INSERT" && entry.Op != "UPSERT" && entry.Op != "UPDATE") ||
 		(entry.Op == "DELETE" && len(entry.Data) != 0) {
 		return rejectedUpload("INVALID_CRUD", "CRUD 操作无效")
 	}
@@ -415,11 +446,11 @@ func applyCRUD(app core.App, info *core.RequestInfo, entry syncproto.Entry) erro
 	for name, value := range entry.Data {
 		f := col.Fields.GetByName(name)
 		if f == nil || name == "id" || name == CreatedByField || f.GetHidden() || f.Type() == "password" || f.Type() == "autodate" {
-			return rejectedUpload("INVALID_FIELD", "不允许写入字段："+name)
+			return &MutationError{Code: "INVALID_FIELD", Message: "不允许写入字段：" + name, Fields: []mutationIssue{{Path: "values." + name, Code: "INVALID_FIELD", Message: "不允许写入该字段"}}}
 		}
 		decoded, err := decodeUploadField(f, value)
 		if err != nil {
-			return rejectedUpload("INVALID_FIELD", fmt.Sprintf("字段 %s：%v", name, err))
+			return &MutationError{Code: "INVALID_FIELD", Message: fmt.Sprintf("字段 %s：%v", name, err), Fields: []mutationIssue{{Path: "values." + name, Code: "INVALID_VALUE", Message: err.Error()}}}
 		}
 		data[name] = decoded
 	}
@@ -428,7 +459,14 @@ func applyCRUD(app core.App, info *core.RequestInfo, entry syncproto.Entry) erro
 	if err != nil && !create {
 		return err
 	}
-	if (create && entry.Op != "PUT") || (entry.Op == "PATCH" && len(data) == 0) {
+	if !create && entry.Op == "INSERT" {
+		return rejectedUpload("RECORD_CONFLICT", "新增记录的 ID 已存在")
+	}
+	if create && entry.Op == "UPDATE" {
+		return rejectedUpload("RECORD_UNAVAILABLE", "要更新的记录不存在或已删除")
+	}
+	if (create && entry.Op != "PUT" && entry.Op != "INSERT" && entry.Op != "UPSERT") ||
+		((entry.Op == "PATCH" || entry.Op == "UPDATE") && len(data) == 0) {
 		return nil
 	}
 	req := *info
@@ -465,7 +503,17 @@ func applyCRUD(app core.App, info *core.RequestInfo, entry syncproto.Entry) erro
 	if err := form.Submit(); err != nil {
 		var rejected validation.Errors
 		if errors.As(err, &rejected) {
-			return rejectedUpload("VALIDATION_FAILED", err.Error())
+			fields := make([]mutationIssue, 0, len(rejected))
+			for field, issue := range rejected {
+				code := "VALIDATION_FAILED"
+				var coded validation.Error
+				if errors.As(issue, &coded) {
+					code = coded.Code()
+				}
+				fields = append(fields, mutationIssue{Path: "values." + field, Code: code, Message: issue.Error()})
+			}
+			sort.Slice(fields, func(i, j int) bool { return fields[i].Path < fields[j].Path })
+			return &MutationError{Code: "VALIDATION_FAILED", Message: err.Error(), Fields: fields}
 		}
 		return err
 	}

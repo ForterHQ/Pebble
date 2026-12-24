@@ -112,7 +112,7 @@ internal fun ProfileScreen(model: SessionModel, user: User, sync: DatabaseSyncSt
     }
     if (showsCode) PersonalInviteCode(user.id) { showsCode = false }
     if (showsInvites) InvitationInbox(invites, groups, repository, users, sync, rejectedInvites,
-        enableSync = { model.client().setSyncEnabled(true) },
+        enableSync = { model.client().sync.setEnabled(true) },
         openGroup = { showsInvites = false; openGroup(it) }, dismiss = { showsInvites = false })
     if (configuring) ConfigurationSheet(model) { configuring = false }
 }
@@ -146,7 +146,7 @@ private fun AccountSettings(
                         if (!saving) scope.launch {
                             saving = true
                             error = null
-                            try { model.client().setSyncEnabled(value) }
+                            try { model.client().sync.setEnabled(value) }
                             catch (cancelled: CancellationException) { throw cancelled }
                             catch (failure: Exception) { error = failure.message }
                             finally { saving = false }

@@ -42,7 +42,6 @@ import com.pebble.sdk.User
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -78,9 +77,15 @@ internal fun SignedInScreen(model: SessionModel, user: User, appearance: String,
     LaunchedEffect(groups, state != null) { if (state != null && groupID.isNotEmpty() && group == null) groupID = "" }
     LaunchedEffect(state, remindersEnabled, user.id) {
         if (state != null) {
-            val allowed = DayNotifications.permission(context)
-            val alerts = withContext(Dispatchers.Default) { DayNotifications.plan(user.id, state, remindersEnabled && allowed) }
-            DayNotifications.install(context, alerts)
+            try {
+                val allowed = DayNotifications.permission(context)
+                val alerts = if (remindersEnabled && allowed) repository.planReminders(user.id) else emptyList()
+                DayNotifications.install(context, alerts)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.message
+            }
         }
     }
     val pending = NotificationRoutes.current
@@ -102,7 +107,6 @@ internal fun SignedInScreen(model: SessionModel, user: User, appearance: String,
     }
     LaunchedEffect(repository) {
         try {
-            repository.database.replaceSchema(TodoSchema.schema)
             coroutineScope {
                 launch { repository.database.syncStatuses().collect { sync = it } }
                 launch { repository.database.events().collect { event -> if (event is DatabaseEvent.Failed) error = event.message } }
@@ -147,7 +151,7 @@ internal fun SignedInScreen(model: SessionModel, user: User, appearance: String,
     }
     if (manageGroups && state != null) WorkspaceManager(groups, state.invites, user.id, user.accountType == "registered",
         groupID, sync, inviteRejections, repository, pebble.users,
-        enableSync = { pebble.setSyncEnabled(true) }, select = { groupID = it }, dismiss = { manageGroups = false })
+        enableSync = { pebble.sync.setEnabled(true) }, select = { groupID = it }, dismiss = { manageGroups = false })
 }
 
 private enum class TaskFilter(val title: String) { ACTIVE("待完成"), ALL("全部任务"), DONE("已完成"), CLOSED("已关闭"), ARCHIVE("归档") }
@@ -195,8 +199,7 @@ private fun HomeScreen(
         play {
             refreshing = true
             try {
-                if (latestSync?.retrying == true) repository.database.syncInBackground()
-                else repository.database.synchronize()
+                repository.database.synchronize()
             } catch (_: PebbleException.SyncPaused) {
             } catch (failure: PebbleException.Database) {
                 if (latestSync?.retrying != true) throw failure
@@ -284,7 +287,6 @@ private fun HomeScreen(
         val existing = snapshot?.reminders.orEmpty().firstOrNull { it.kind == "task" && it.record == todo?.id }
         TaskEditor(todo, tags, writable && todo?.isArchived != true, owner, existing?.rule.orEmpty(), { editor = null }) { title, note, ids, schedule ->
             repository.saveTask(todo?.id, title, note, ids, schedule, groupID, owner)
-            if (!owner) repository.setReminder("task", requireNotNull(todo).id, if (schedule.kind == "none") "" else schedule.reminder, existing)
             editor = null
         }
     }

@@ -47,44 +47,16 @@ enum DayNotifications {
         let now = Date.now
         let account = store.userID
         guard !account.isEmpty else { return }
-        let expiredGroups = Set(store.groups.filter(\.dissolved).map(\.id))
         var entries: [Entry] = []
-
         if enabled {
-            for task in store.todos where !task.isArchived && !task.state.finished && !expiredGroups.contains(task.groupID) {
-                let schedule = task.schedule
-                let rule = store.reminderOverride(kind: "task", id: task.id)?.rule ?? schedule.reminder
-                let parts = rule.split(separator: ":")
-                guard schedule.kind != .none, parts.count == 2, let minutes = Int(parts[1]), minutes >= 0 else { continue }
-                let date: Date
-                if parts[0] == "at", minutes <= 7_289_654_399 {
-                    date = Date(timeIntervalSince1970: TimeInterval(minutes))
-                } else if parts[0] == "morning", schedule.kind == .all_day, minutes < 11520 {
-                    let calendar = CivilDay.calendar(schedule.timezone)
-                    guard let day = calendar.date(byAdding: .day, value: -(minutes / 1440), to: schedule.start),
-                          let morning = calendar.date(bySettingHour: minutes % 1440 / 60, minute: minutes % 60, second: 0, of: day) else { continue }
-                    date = morning
-                } else if parts[0] == "before", schedule.kind != .all_day, minutes <= 10080 {
-                    date = schedule.start.addingTimeInterval(-TimeInterval(minutes * 60))
-                } else {
-                    continue
+            do {
+                entries = try await store.reminderPlan(now: now).map {
+                    Entry(kind: $0.kind, id: $0.recordId, title: $0.title, note: $0.note,
+                          date: Date(timeIntervalSince1970: TimeInterval($0.epochSeconds)))
                 }
-                if date > now { entries.append(Entry(kind: "task", id: task.id, title: task.title, note: task.note.isEmpty ? "任务提醒" : task.note, date: date)) }
-            }
-            let calendar = CivilDay.calendar()
-            for item in store.countdowns where !item.isArchived && !expiredGroups.contains(item.groupID) {
-                let rule = store.reminderOverride(kind: "countdown", id: item.id)?.rule ?? item.reminder
-                guard let days = Int(rule), [1, 2, 3, 7].contains(days),
-                      var reference = calendar.date(byAdding: .day, value: days, to: now) else { continue }
-                for _ in 0..<(item.repeatRule == .none ? 1 : 4) {
-                    if Task.isCancelled { return }
-                    guard let occurrence = item.occurrence(now: reference),
-                          let day = calendar.date(byAdding: .day, value: -days, to: occurrence),
-                          let date = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day),
-                          let next = calendar.date(byAdding: .day, value: 1, to: occurrence) else { break }
-                    if date > now { entries.append(Entry(kind: "countdown", id: item.id, title: item.title, note: item.note.isEmpty ? "还有 \(days) 天" : item.note, date: date)) }
-                    reference = next
-                }
+            } catch {
+                if !Task.isCancelled { store.error = error.localizedDescription }
+                return
             }
         }
 

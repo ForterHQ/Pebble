@@ -77,6 +77,7 @@ func (s *Store) bindConfigRoutes(e *core.ServeEvent, input []byte, configuredErr
 	e.Router.GET("/api/sync-rules/v1/collections/{collection}", collectionRules).Bind(admin)
 	e.Router.PUT("/api/sync-rules/v1/collections/{collection}", collectionRules).Bind(admin)
 	e.Router.POST("/api/admin/v1/schema", s.getSourceSchema).Bind(admin)
+	e.Router.GET("/api/sync-rules/v1/client-schema", s.getClientSchema).Bind(admin)
 	e.Router.POST("/api/admin/v1/compact", s.compactStorage).Bind(admin)
 	e.Router.POST("/api/admin/v1/diagnostics", func(re *core.RequestEvent) error {
 		return s.getDiagnostics(re, input, configuredErr)

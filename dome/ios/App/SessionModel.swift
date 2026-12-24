@@ -1,5 +1,4 @@
 import AuthenticationServices
-import Network
 import Observation
 import OSLog
 import SwiftUI
@@ -24,29 +23,10 @@ final class SessionModel {
     @ObservationIgnored private var pebble: Pebble?
     @ObservationIgnored private var auth: AuthClient?
     @ObservationIgnored private var userObservation: UserObservation?
-    @ObservationIgnored private var realtimeClient: RealtimeClient?
-    @ObservationIgnored private var realtimeTransitionTask: Task<Void, Never>?
-    @ObservationIgnored private var realtimeGeneration = 0
-    @ObservationIgnored private var realtimeDesired = false
+    @ObservationIgnored private var lifecycleUpdate: Task<Void, Never>?
     @ObservationIgnored private var sceneIsActive = true
-    @ObservationIgnored private let networkMonitor = NWPathMonitor()
-    @ObservationIgnored private let networkQueue = DispatchQueue(label: "SyncDemo.NetworkMonitor")
     @ObservationIgnored private let apple = AppleSignInPresenter()
     private static let logger = Logger(subsystem: "SyncDemo", category: "Session")
-
-    init() {
-        networkMonitor.pathUpdateHandler = { [weak self] path in
-            guard path.status == .satisfied else { return }
-            Task { @MainActor [weak self] in
-                self?.restartRealtimeSync()
-            }
-        }
-        networkMonitor.start(queue: networkQueue)
-    }
-
-    deinit {
-        networkMonitor.cancel()
-    }
 
     func restore() async {
         guard restoring else { return }
@@ -137,8 +117,10 @@ final class SessionModel {
         defer { performing = false }
         errorMessage = nil
         clearUser()
+        let previous = pebble
         auth = nil
         pebble = nil
+        await previous?.close()
         endpoint = base.absoluteString
         UserDefaults.standard.set(endpoint, forKey: "sync.endpoint")
 
@@ -153,11 +135,7 @@ final class SessionModel {
     func setSceneActive(_ active: Bool) {
         guard sceneIsActive != active else { return }
         sceneIsActive = active
-        if active, let user {
-            startRealtimeSync(for: user)
-        } else {
-            stopRealtimeSync()
-        }
+        if let pebble { deliverLifecycle(to: pebble) }
     }
 
     private func restoreSession() async throws {
@@ -181,16 +159,12 @@ final class SessionModel {
         let client = Pebble(url: try serverURL(endpoint))
         pebble = client
         auth = client.auth
+        deliverLifecycle(to: client)
         return client
     }
 
     private func installUser(_ newUser: User) {
-        guard user !== newUser else {
-            startRealtimeSync(for: newUser)
-            return
-        }
-
-        stopRealtimeSync()
+        guard user !== newUser else { return }
         userObservation?.cancel()
         userObservation = nil
         user = newUser
@@ -198,7 +172,6 @@ final class SessionModel {
             guard let self, let newUser, self.user === newUser else { return }
             self.handle(change)
         }
-        startRealtimeSync(for: newUser)
     }
 
     private func handle(_ change: UserChange) {
@@ -211,7 +184,6 @@ final class SessionModel {
             userObservation = nil
             user = nil
             errorMessage = nil
-            stopRealtimeSync()
             // User publishes callbacks from its observer collection. Cancel after publication
             // returns so removing this token cannot mutate that collection while it is iterated.
             Task { @MainActor in observation?.cancel() }
@@ -222,73 +194,16 @@ final class SessionModel {
         let observation = userObservation
         userObservation = nil
         user = nil
-        stopRealtimeSync()
         observation?.cancel()
     }
 
-    private func startRealtimeSync(for user: User) {
-        guard sceneIsActive, self.user === user else { return }
-        setRealtimeActive(true)
-    }
-
-    private func restartRealtimeSync() {
-        guard sceneIsActive, user != nil else { return }
-        setRealtimeActive(true, forceRestart: true)
-    }
-
-    private func stopRealtimeSync() {
-        setRealtimeActive(false)
-    }
-
-    private func setRealtimeActive(_ active: Bool, forceRestart: Bool = false) {
-        let oldClient = realtimeClient
-        let targetClient: RealtimeClient?
-
-        if active {
-            guard sceneIsActive, user != nil else { return }
-            do {
-                let platform = try self.platform()
-                _ = try client()
-                targetClient = platform.realtime
-            } catch {
-                Self.logger.error("Realtime start failed: \(error.localizedDescription, privacy: .private)")
-                return
-            }
-            if !forceRestart, realtimeDesired, oldClient != nil { return }
-            realtimeClient = targetClient
-        } else {
-            guard realtimeDesired || oldClient != nil else { return }
-            targetClient = oldClient
-            realtimeClient = nil
-        }
-
-        realtimeDesired = active
-        realtimeGeneration &+= 1
-        let generation = realtimeGeneration
-        let principal = user?.principal
-        let previousTransition = realtimeTransitionTask
-
-        realtimeTransitionTask = Task { [weak self] in
-            await previousTransition?.value
-            guard let self, self.realtimeGeneration == generation else { return }
-
-            if forceRestart, let oldClient {
-                await oldClient.stop()
-            }
-            guard self.realtimeGeneration == generation else { return }
-
-            guard active, let targetClient else {
-                if let targetClient { await targetClient.stop() }
-                return
-            }
-            guard self.sceneIsActive, self.user?.principal == principal else { return }
-
-            do {
-                try await targetClient.start()
-            } catch {
-                guard self.realtimeGeneration == generation else { return }
-                Self.logger.error("Realtime start failed: \(error.localizedDescription, privacy: .private)")
-            }
+    private func deliverLifecycle(to client: Pebble) {
+        let previous = lifecycleUpdate
+        lifecycleUpdate = Task { [weak self] in
+            await previous?.value
+            guard let self, self.pebble === client else { return }
+            do { try await client.setForeground(self.sceneIsActive) }
+            catch { Self.logger.error("Lifecycle update failed: \(error.localizedDescription, privacy: .private)") }
         }
     }
 

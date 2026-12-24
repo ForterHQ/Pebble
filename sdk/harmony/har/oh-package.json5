@@ -1,0 +1,9 @@
+{
+  "name": "pebble-rust-database",
+  "version": "0.1.0",
+  "description": "Pebble Rust local SQLite client",
+  "main": "Index.ets",
+  "dependencies": {
+    "libpebble_rust.so": "file:./src/main/cpp/types/libpebble_rust"
+  }
+}

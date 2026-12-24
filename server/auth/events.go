@@ -19,22 +19,30 @@ type userEventSubscribers struct {
 }
 
 func (s *userEventSubscribers) subscribe(user string) (<-chan struct{}, func()) {
+	return s.subscribeMany([]string{user})
+}
+
+func (s *userEventSubscribers) subscribeMany(users []string) (<-chan struct{}, func()) {
+	changed := make(chan struct{}, 1)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.byUser == nil {
 		s.byUser = make(map[string]map[chan struct{}]struct{})
 	}
-	if s.byUser[user] == nil {
-		s.byUser[user] = make(map[chan struct{}]struct{})
+	for _, user := range users {
+		if s.byUser[user] == nil {
+			s.byUser[user] = make(map[chan struct{}]struct{})
+		}
+		s.byUser[user][changed] = struct{}{}
 	}
-	changed := make(chan struct{}, 1)
-	s.byUser[user][changed] = struct{}{}
+	s.mu.Unlock()
 	return changed, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		delete(s.byUser[user], changed)
-		if len(s.byUser[user]) == 0 {
-			delete(s.byUser, user)
+		for _, user := range users {
+			delete(s.byUser[user], changed)
+			if len(s.byUser[user]) == 0 {
+				delete(s.byUser, user)
+			}
 		}
 	}
 }
@@ -65,7 +73,7 @@ func (s *Service) streamEvents(re *core.RequestEvent) error {
 	if code != "" {
 		return fail(re, http.StatusUnauthorized, code, "用户凭证已过期或已撤销")
 	}
-	snapshot, err := json.Marshal(UserFromRecord(user))
+	snapshot, err := json.Marshal(s.userView(re.App, session, user))
 	if err != nil {
 		return err
 	}
@@ -119,7 +127,7 @@ func (s *Service) streamEvents(re *core.RequestEvent) error {
 		default:
 			return nil
 		}
-		current, err := json.Marshal(UserFromRecord(user))
+		current, err := json.Marshal(s.userView(re.App, session, user))
 		if err != nil {
 			re.App.Logger().Warn("Unable to encode user event", "error", err)
 			return nil

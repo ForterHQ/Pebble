@@ -127,7 +127,7 @@ func TestDevelopmentSMTPDeliversActualVerificationMessage(t *testing.T) {
 	s.App.Settings().SMTPServers = []core.SMTPConfig{{
 		ID: "primary", Name: "Primary", Enabled: true, Host: "smtp.example.test", Port: 587,
 	}}
-	w := call(t, h, "/api/auth/v1/challenges", map[string]any{"channel": "email", "target": "user@example.test", "purpose": "register", "locale": "ja-JP"}, nil)
+	w := call(t, h, "/api/auth/v1/otp/send", map[string]any{"channel": "email", "target": "user@example.test", "purpose": "register", "locale": "ja-JP"}, nil)
 	messages := capturedMessages(s.App)
 	if w.Code != 200 || len(messages) != 1 {
 		t.Fatalf("Pebble mailer not used: %d %s", w.Code, w.Body)
@@ -182,7 +182,7 @@ func TestEmailWithoutSMTPUsesPebbleSendmailAndPublishedTemplate(t *testing.T) {
 	meta.SenderNames = map[string]string{"zh-CN": "自定义发件人"}
 	meta.SenderAddress = "noreply@example.test"
 	s.App.Settings().Meta = meta
-	w := call(t, h, "/api/auth/v1/challenges", map[string]any{"channel": "email", "target": "user@example.test", "purpose": "register", "locale": "zh-CN"}, nil)
+	w := call(t, h, "/api/auth/v1/otp/send", map[string]any{"channel": "email", "target": "user@example.test", "purpose": "register", "locale": "zh-CN"}, nil)
 	if w.Code != 200 {
 		t.Fatalf("send verification email: %d %s", w.Code, w.Body)
 	}
@@ -264,7 +264,7 @@ func TestAttemptFreezePersistsAndCoversPasswordAndCode(t *testing.T) {
 	}
 	id, code := getCode(t, s, h, "lock@example.test", "login", nil)
 	body := map[string]any{"channel": "email", "target": "lock@example.test", "password": "incorrect"}
-	if w := call(t, h, "/api/auth/v1/password/login", body, nil); w.Code != 401 {
+	if w := call(t, h, "/api/auth/v1/signin/password", body, nil); w.Code != 401 {
 		t.Fatal(w.Code)
 	}
 	err := s.consumeProof(s.App, id, "login", "email", "lock@example.test", "wrong", policy.CodeAttempts, func(core.App) error { return nil })
@@ -274,7 +274,7 @@ func TestAttemptFreezePersistsAndCoversPasswordAndCode(t *testing.T) {
 	if err = s.checkAttempts(s.App, "email", "lock@example.test", policy); !errors.Is(err, errAccountLocked) {
 		t.Fatal("not frozen")
 	}
-	if w := call(t, h, "/api/auth/v1/password/login", body, nil); w.Code != 429 {
+	if w := call(t, h, "/api/auth/v1/signin/password", body, nil); w.Code != 429 {
 		t.Fatal("password not frozen")
 	}
 	called := false

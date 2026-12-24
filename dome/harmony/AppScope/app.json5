@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "com.pebble.rustdemo",
+    "vendor": "Pebble",
+    "versionCode": 1,
+    "versionName": "0.1.0",
+    "icon": "$media:pebble_icon",
+    "label": "$string:pebble_name"
+  }
+}

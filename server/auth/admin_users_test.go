@@ -50,7 +50,7 @@ func TestAdminUsersListSearchAndLastLogin(t *testing.T) {
 	if _, err = s.App.DB().NewQuery(`UPDATE users SET last_login_at=12345 WHERE id={:id}`).Bind(dbx.Params{"id": uid}).Execute(); err != nil {
 		t.Fatal(err)
 	}
-	issued(t, call(t, h, "/api/auth/v1/refresh", map[string]any{"refresh_token": credentials.Refresh}, &credentials))
+	issued(t, call(t, h, "/api/auth/v1/session/refresh", map[string]any{"refresh_token": credentials.Refresh}, &credentials))
 	if got := readAdminUserPage(t, s, h, "?q="+uid); got.Items[0].LastLoginAt != 12345 || got.Items[0].Provider != "email" {
 		t.Fatalf("refresh changed the recorded login: %+v", got)
 	}
@@ -77,7 +77,7 @@ func TestAdminUserStatusAndDeletionPreserveBusinessRecords(t *testing.T) {
 		if w := adminCall(t, s, h, path+"/status", map[string]string{"status": status}); w.Code != http.StatusOK {
 			t.Fatalf("set status %s: %d %s", status, w.Code, w.Body)
 		}
-		if w := call(t, h, "/api/auth/v1/me", nil, &credentials); w.Code != http.StatusUnauthorized {
+		if w := call(t, h, "/api/auth/v1/user", nil, &credentials); w.Code != http.StatusUnauthorized {
 			t.Fatalf("revoked session accepted after status %s: %d %s", status, w.Code, w.Body)
 		}
 	}

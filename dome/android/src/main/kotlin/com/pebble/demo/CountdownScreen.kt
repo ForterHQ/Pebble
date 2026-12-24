@@ -115,7 +115,6 @@ internal fun CountdownScreen(repository: TodoRepository, items: List<Countdown>,
         val existing = overrides.firstOrNull { it.kind == "countdown" && it.record == item?.id }
         CountdownEditor(item, writable && item?.archivedAt.isNullOrEmpty(), owner, existing?.rule.orEmpty(), onDismiss = { route = null }) { title, note, date, category, color, calendar, repeat, reminder ->
             repository.saveCountdown(item?.id, title, note, date, category, color, calendar, repeat, reminder, groupID, owner)
-            if (!owner) repository.setReminder("countdown", requireNotNull(item).id, reminder, existing)
             route = null
         }
     }

@@ -12,7 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.time.*
-import java.time.temporal.ChronoUnit
+import com.pebble.sdk.rust.demoNextOccurrence
 
 internal val taskStates = linkedMapOf("open" to "待办", "in_progress" to "进行中", "completed" to "已完成", "closed" to "已关闭")
 internal val scheduleKinds = linkedMapOf("none" to "无日期", "all_day" to "全天", "scheduled" to "指定时间", "range" to "时间段")
@@ -67,27 +67,8 @@ data class TaskSchedule(
     }
 }
 
-internal fun nextOccurrence(start: LocalDate, today: LocalDate, repeat: String, lunar: Boolean): LocalDate? {
-    if (start >= today || repeat == "none") return start
-    return when (repeat) {
-        "weekly" -> start.plusWeeks((ChronoUnit.DAYS.between(start, today) + 6) / 7)
-        "monthly" -> (0L..1).firstNotNullOfOrNull { offset ->
-            YearMonth.from(today).plusMonths(offset).let { it.atDay(minOf(start.dayOfMonth, it.lengthOfMonth())) }.takeIf { it >= today }
-        }
-        "yearly" -> if (lunar) {
-            val calendar = ChineseCalendar(LunarZone.getTimeZone("Asia/Shanghai"))
-            fun parts(day: LocalDate): Triple<Int, Int, Int> {
-                calendar.timeInMillis = day.atTime(12, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
-                return Triple(calendar.get(LunarCalendar.MONTH), calendar.get(LunarCalendar.DAY_OF_MONTH), calendar.get(LunarCalendar.IS_LEAP_MONTH))
-            }
-            val wanted = parts(start)
-            (0L..36525).asSequence().map(today::plusDays).firstOrNull { parts(it) == wanted }
-        } else (0..8).firstNotNullOfOrNull { offset ->
-            runCatching { LocalDate.of(today.year + offset, start.month, start.dayOfMonth) }.getOrNull()?.takeIf { it >= today }
-        }
-        else -> start
-    }
-}
+internal fun nextOccurrence(start: LocalDate, today: LocalDate, repeat: String, lunar: Boolean): LocalDate? =
+    demoNextOccurrence(start.toString(), today.toString(), repeat, lunar)?.let(LocalDate::parse)
 
 @Composable
 internal fun PlanningChoice(label: String, selected: String, choices: Map<String, String>, onChange: (String) -> Unit) {

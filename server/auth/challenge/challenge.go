@@ -26,6 +26,13 @@ type Service struct {
 	Secret []byte
 	Now    func() time.Time
 }
+
+var (
+	ErrExpired  = fmt.Errorf("expired: %w", ErrInvalidProof)
+	ErrUsed     = fmt.Errorf("used: %w", ErrInvalidProof)
+	ErrAttempts = fmt.Errorf("attempts: %w", ErrInvalidProof)
+)
+
 type Proof struct {
 	ID        string
 	Code      string
@@ -100,9 +107,17 @@ func (s Service) Consume(id, purpose, channel, target, code string, maxAttempts 
 			return err
 		}
 		now := s.now().Unix()
-		if r.Used != nil || r.Expires <= now || r.Attempts >= maxAttempts || r.Purpose != purpose || r.Channel != channel || subtle.ConstantTimeCompare(r.Target, s.digest("target", channel, target)) != 1 {
+		if r.Purpose != purpose || r.Channel != channel || subtle.ConstantTimeCompare(r.Target, s.digest("target", channel, target)) != 1 {
 			invalid = true
 			return nil
+		}
+		switch {
+		case r.Used != nil:
+			return ErrUsed
+		case r.Expires <= now:
+			return ErrExpired
+		case r.Attempts >= maxAttempts:
+			return ErrAttempts
 		}
 		if subtle.ConstantTimeCompare(r.Hash, s.digest("proof", id, purpose, channel, target, code)) != 1 {
 			_, err := tx.DB().NewQuery(`UPDATE _auth_challenges SET attempts=attempts+1 WHERE id={:id}`).Bind(dbx.Params{"id": id}).Execute()

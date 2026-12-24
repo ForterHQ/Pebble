@@ -1,28 +1,28 @@
+import PebbleRustDatabase
 import Foundation
-import GRDB
 
-struct Countdown: Identifiable, Equatable, Sendable, FetchableRecord, TableRecord {
+struct Countdown: Identifiable, Equatable, Sendable {
     static let databaseTableName = "countdowns"
     let id, title, note, targetDate, category, color: String
     let calendarType, reminder, pinnedAt, archivedAt, groupID, ownerID, created: String
     let repeatRule: DayRepeat
     var isArchived: Bool { !archivedAt.isEmpty }
 
-    init(row: Row) throws {
-        id = try row.decode(forColumn: "id")
-        title = (try row.decode(forColumn: "title") as String?) ?? ""
-        note = (try row.decode(forColumn: "note") as String?) ?? ""
-        targetDate = (try row.decode(forColumn: "target_date") as String?) ?? ""
-        category = (try row.decode(forColumn: "category") as String?) ?? "生活"
-        color = (try row.decode(forColumn: "color") as String?) ?? "blue"
-        calendarType = row["calendar_type"] as String? ?? "gregorian"
-        repeatRule = DayRepeat(rawValue: row["repeat_rule"] as String? ?? "") ?? .none
-        reminder = row["reminder"] ?? ""
-        pinnedAt = row["pinned_at"] ?? ""
-        archivedAt = row["archived_at"] ?? ""
-        groupID = row["group_id"] ?? ""
-        ownerID = row["owner_id"] ?? ""
-        created = row["created"] ?? ""
+    init(_ value: PebbleRustDatabase.Countdown) {
+        id = value.id
+        title = value.title
+        note = value.note
+        targetDate = value.targetDate
+        category = value.category
+        color = value.color
+        calendarType = value.calendarType
+        repeatRule = DayRepeat(rawValue: value.repeatRule) ?? .none
+        reminder = value.reminder
+        pinnedAt = value.pinnedAt
+        archivedAt = value.archivedAt
+        groupID = value.groupId
+        ownerID = value.ownerId
+        created = value.created
     }
 
     var date: Date? { CivilDay.parse(targetDate) }

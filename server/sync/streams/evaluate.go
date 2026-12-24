@@ -11,11 +11,14 @@ import (
 )
 
 type Column struct {
-	Name        string
-	Type        string
-	PrimaryKey  int
-	RowIDAlias  bool
-	LogicalType string
+	Name           string
+	Type           string
+	PrimaryKey     int
+	RowIDAlias     bool
+	LogicalType    string
+	ClientWritable bool
+	RelationTarget string
+	RelationMany   bool
 }
 
 type Projection struct {

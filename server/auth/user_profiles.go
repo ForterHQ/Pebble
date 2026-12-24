@@ -23,6 +23,7 @@ type displayProfile struct {
 	AvatarPath    string `json:"avatarPath,omitempty"`
 	AvatarVersion string `json:"avatarVersion,omitempty"`
 	Version       string `json:"version"`
+	AvatarURL     string `json:"avatar_url,omitempty"`
 }
 
 func profileDigest(value []byte) string {
@@ -66,6 +67,7 @@ func (s *Service) readUserProfile(e *core.RequestEvent) error {
 	var profile *displayProfile
 	if len(rows) == 1 && canReadDisplayProfile(e.Auth, rows[0]) {
 		value := displayUser(rows[0])
+		value.AvatarURL = s.avatarURL(e.Get("authSession").(Session), rows[0])
 		profile = &value
 	}
 	return e.JSON(http.StatusOK, map[string]any{"profile": profile})
@@ -98,7 +100,9 @@ func (s *Service) lookupUserProfiles(e *core.RequestEvent) error {
 	visible := make(map[string]displayProfile, len(rows))
 	for _, row := range rows {
 		if canReadDisplayProfile(e.Auth, row) {
-			visible[row.Id] = displayUser(row)
+			profile := displayUser(row)
+			profile.AvatarURL = s.avatarURL(e.Get("authSession").(Session), row)
+			visible[row.Id] = profile
 		}
 	}
 	type result struct {
@@ -112,7 +116,7 @@ func (s *Service) lookupUserProfiles(e *core.RequestEvent) error {
 		switch {
 		case !present:
 			results = append(results, result{ID: user.ID, Status: "unavailable"})
-		case user.Version == profile.Version:
+		case user.Version == profile.Version && (profile.AvatarURL == "" || e.Request.Header.Get("X-Pebble-Profile-URL") != "1"):
 			results = append(results, result{ID: user.ID, Status: "unchanged"})
 		default:
 			results = append(results, result{ID: user.ID, Status: "updated", Profile: &profile})
@@ -123,6 +127,10 @@ func (s *Service) lookupUserProfiles(e *core.RequestEvent) error {
 
 func (s *Service) readUserAvatar(e *core.RequestEvent) error {
 	id, version := e.Request.PathValue("id"), e.Request.PathValue("version")
+	return s.serveDisplayAvatar(e, e.Auth, id, version)
+}
+
+func (s *Service) serveDisplayAvatar(e *core.RequestEvent, actor *core.Record, id, version string) error {
 	missing := func() error {
 		return fail(e, http.StatusNotFound, "AVATAR_NOT_FOUND", "头像不可用")
 	}
@@ -133,7 +141,7 @@ func (s *Service) readUserAvatar(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	if len(rows) != 1 || !canReadDisplayProfile(e.Auth, rows[0]) {
+	if len(rows) != 1 || !canReadDisplayProfile(actor, rows[0]) {
 		return missing()
 	}
 	record := rows[0]

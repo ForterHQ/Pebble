@@ -5,11 +5,11 @@ let package = Package(
     name: "PebbleSDK",
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [.library(name: "PebbleSDK", targets: ["PebbleSDK"])],
-    dependencies: [.package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.1")],
     targets: [
-        .binaryTarget(name: "PebbleSync", path: "Frameworks/PebbleSync.xcframework"),
-        .target(name: "PebbleSDK", dependencies: ["PebbleSync", .product(name: "GRDB", package: "GRDB.swift")]),
-        .testTarget(name: "PebbleSDKTests", dependencies: ["PebbleSDK"])
+        .binaryTarget(name: "PebbleCore", path: "Frameworks/PebbleCore.xcframework"),
+        .target(name: "PebbleBindings", dependencies: ["PebbleCore"]),
+        .target(name: "PebbleSDK", dependencies: ["PebbleBindings"]),
+        .testTarget(name: "PebbleSDKTests", dependencies: ["PebbleSDK", "PebbleBindings"])
     ],
     swiftLanguageModes: [.v5]
 )

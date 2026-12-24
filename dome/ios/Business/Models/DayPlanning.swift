@@ -1,6 +1,5 @@
 import Foundation
-import GRDB
-import PebbleSDK
+import PebbleRustDatabase
 
 enum TaskState: String, CaseIterable, Identifiable {
     case open, in_progress, completed, closed
@@ -38,26 +37,24 @@ struct TaskSchedule: Equatable, Sendable {
 
     init() {}
 
-    init(row: Row) {
-        kind = ScheduleKind(rawValue: row["schedule_kind"] as String? ?? "") ?? .none
-        zone = row["time_zone"] as String? ?? TimeZone.current.identifier
-        if TimeZone(identifier: zone) == nil { zone = TimeZone.current.identifier }
-        let raw: String = row["starts_at"] ?? ""
-        start = (kind == .all_day ? CivilDay.parse(raw, zone: timezone) : Self.instant(raw)) ?? .now
-        end = Self.instant(row["ends_at"] ?? "") ?? start.addingTimeInterval(3600)
-        reminder = row["reminder"] ?? ""
+    init(todo: PebbleRustDatabase.Todo) {
+        kind = ScheduleKind(rawValue: todo.scheduleKind) ?? .none
+        zone = TimeZone(identifier: todo.timeZone)?.identifier ?? TimeZone.current.identifier
+        start = (kind == .all_day ? CivilDay.parse(todo.startsAt, zone: timezone) : Self.instant(todo.startsAt)) ?? .now
+        end = Self.instant(todo.endsAt) ?? start.addingTimeInterval(3600)
+        reminder = todo.reminder
     }
 
     var timezone: TimeZone { TimeZone(identifier: zone) ?? .current }
     var valid: Bool { kind != .range || end > start }
-    var fields: [String: JSONValue] {
-        [
-            "schedule_kind": .string(kind.rawValue),
-            "starts_at": .string(kind == .none ? "" : kind == .all_day ? CivilDay.format(start, zone: timezone) : Self.timestamp(start)),
-            "ends_at": .string(kind == .range ? Self.timestamp(end) : ""),
-            "time_zone": .string(zone),
-            "reminder": .string(kind == .none ? "" : reminder),
-        ]
+    var demoSchedule: DemoSchedule {
+        let startsAt = switch kind {
+        case .none: ""
+        case .all_day: CivilDay.format(start, zone: timezone)
+        default: Self.timestamp(start)
+        }
+        return DemoSchedule(kind: kind.rawValue, startsAt: startsAt, endsAt: kind == .range ? Self.timestamp(end) : "",
+                            timeZone: zone, reminder: kind == .none ? "" : reminder)
     }
 
     var caption: String {
@@ -118,51 +115,10 @@ enum DayRepeat: String, CaseIterable, Identifiable {
     }
 
     func next(from origin: Date, onOrAfter reference: Date, lunar: Bool, calendar: Calendar = CivilDay.calendar()) -> Date? {
-        let start = calendar.startOfDay(for: origin)
-        let today = calendar.startOfDay(for: reference)
-        guard start < today, self != .none else { return start }
-        if self == .weekly {
-            let days = calendar.dateComponents([.day], from: start, to: today).day ?? 0
-            return calendar.date(byAdding: .day, value: ((days + 6) / 7) * 7, to: start)
-        }
-        if self == .yearly && lunar {
-            // Lunar dates are civil days in the Chinese calendar, independent of the device's zone.
-            let utc = TimeZone(secondsFromGMT: 0)!
-            let days = CivilDay.calendar(utc)
-            var chinese = Calendar(identifier: .chinese)
-            chinese.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-            guard let source = CivilDay.parse(CivilDay.format(start, zone: calendar.timeZone), zone: utc),
-                  let first = CivilDay.parse(CivilDay.format(today, zone: calendar.timeZone), zone: utc) else { return nil }
-            let match = chinese.dateComponents([.month, .day, .isLeapMonth], from: source.addingTimeInterval(43200))
-            var cursor = first.addingTimeInterval(43200)
-            // Leap months do not have an occurrence every year.
-            for _ in 0..<36525 {
-                let part = chinese.dateComponents([.month, .day, .isLeapMonth], from: cursor)
-                if part.month == match.month && part.day == match.day && part.isLeapMonth == match.isLeapMonth {
-                    return CivilDay.parse(CivilDay.format(cursor, zone: utc), zone: calendar.timeZone)
-                }
-                guard let next = days.date(byAdding: .day, value: 1, to: cursor) else { return nil }
-                cursor = next
-            }
-            return nil
-        }
-        let original = calendar.dateComponents([.month, .day], from: start)
-        let current = calendar.dateComponents([.year, .month], from: today)
-        guard let day = original.day, let year = current.year else { return nil }
-        if self == .monthly, let first = calendar.date(from: current) {
-            for offset in 0...1 {
-                guard let month = calendar.date(byAdding: .month, value: offset, to: first),
-                      let range = calendar.range(of: .day, in: .month, for: month),
-                      let candidate = calendar.date(byAdding: .day, value: min(day, range.count) - 1, to: month) else { continue }
-                if candidate >= today { return candidate }
-            }
-        }
-        if self == .yearly {
-            for offset in 0...8 {
-                if let candidate = calendar.date(from: DateComponents(year: year + offset, month: original.month, day: day)),
-                   calendar.component(.day, from: candidate) == day, candidate >= today { return candidate }
-            }
-        }
-        return nil
+        let start = CivilDay.format(origin, zone: calendar.timeZone)
+        let today = CivilDay.format(reference, zone: calendar.timeZone)
+        return demoNextOccurrence(start: start, reference: today, repeat: rawValue,
+                                  lunar: lunar)
+            .flatMap { CivilDay.parse($0, zone: calendar.timeZone) }
     }
 }

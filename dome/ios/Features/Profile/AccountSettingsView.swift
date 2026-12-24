@@ -67,7 +67,7 @@ struct AccountSettingsView: View {
         syncError = nil
         defer { savingSyncSetting = false }
         do {
-            try await model.platform().setSyncEnabled(enabled)
+            try await model.platform().sync.setEnabled(enabled)
         } catch {
             syncError = error.localizedDescription
         }

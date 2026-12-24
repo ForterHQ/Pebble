@@ -1,16 +1,8 @@
 import AVFoundation
 import CoreImage.CIFilterBuiltins
 import SwiftUI
+import PebbleRustDatabase
 import VisionKit
-
-private enum InviteCode {
-    static let prefix = "withday:invite:v1:"
-    static func userID(_ code: String) -> String? {
-        guard code.hasPrefix(prefix) else { return nil }
-        let id = String(code.dropFirst(prefix.count))
-        return id.wholeMatch(of: /[A-Za-z0-9_-]{1,80}/) == nil ? nil : id
-    }
-}
 
 struct PersonalInviteCode: View {
     let userID: String
@@ -31,7 +23,7 @@ struct PersonalInviteCode: View {
         .padding().navigationTitle("我的二维码")
         .task(id: userID) {
             let filter = CIFilter.qrCodeGenerator()
-            filter.message = Data((InviteCode.prefix + userID).utf8)
+            filter.message = Data((demoInviteCode(userId: userID)).utf8)
             if let output = filter.outputImage, let cg = CIContext().createCGImage(output, from: output.extent) {
                 image = UIImage(cgImage: cg)
             }
@@ -141,7 +133,7 @@ private struct InviteScanner: UIViewControllerRepresentable {
         func dataScanner(_ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
             guard !finished else { return }
             for item in addedItems {
-                if case .barcode(let barcode) = item, let text = barcode.payloadStringValue, let id = InviteCode.userID(text) {
+                if case .barcode(let barcode) = item, let text = barcode.payloadStringValue, let id = demoParseInvite(input: text, scanned: true) {
                     finished = true
                     scanner.stopScanning()
                     view.onScan(id)

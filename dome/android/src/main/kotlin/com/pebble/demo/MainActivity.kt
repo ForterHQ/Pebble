@@ -1,9 +1,6 @@
 package com.pebble.demo
 
-import android.content.Context
 import android.content.Intent
-import android.net.ConnectivityManager
-import android.net.Network
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -33,17 +30,11 @@ internal val Accent = Color(0xff456357)
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<SessionModel>()
-    private val network by lazy { getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager }
-    private val connectivity = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { runOnUiThread { model.networkAvailable() } }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         NotificationRoutes.accept(intent)
         model.finishApple(intent.data)
-        network.registerDefaultNetworkCallback(connectivity)
         setContent {
             val membership = remember { DayMembership(this) }
             var paywall by remember { mutableStateOf(false) }
@@ -84,5 +75,4 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() { super.onResume(); model.setForeground(true) }
     override fun onPause() { model.setForeground(false); super.onPause() }
-    override fun onDestroy() { network.unregisterNetworkCallback(connectivity); super.onDestroy() }
 }

@@ -1,41 +1,30 @@
 import Foundation
+internal import PebbleBindings
 
-public struct CloudMethod: Decodable, Sendable, Equatable {
+/// 云方法的公开元数据。
+public struct CloudMethod: Sendable {
     public let name: String
     public let description: String?
     public let auth: String
     public let module: String
 }
-private struct CloudMethodList: Decodable { let methods: [CloudMethod] }
-private struct CloudMethodCall: Encodable { let name: String; let input: JSONValue }
-private struct CloudMethodResult: Decodable { let result: JSONValue }
 
-/// Published server-side methods callable by an authenticated application.
 public struct FunctionsClient: Sendable {
-    private let baseURL: URL
-    private let auth: AuthClient
-    init(baseURL: URL, auth: AuthClient) { self.baseURL = baseURL; self.auth = auth }
+    let auth: AuthClient
 
+    /// 列出当前账号可调用的云方法。
     public func list() async throws -> [CloudMethod] {
-        var request = URLRequest(url: baseURL.appendingPathComponent("api/cloud/v1/methods"))
-        request.httpMethod = "GET"
-        setEnvironmentHeader(on: &request)
-        do { return try JSONDecoder().decode(CloudMethodList.self, from: await auth.send(request)).methods }
-        catch let error as AuthAPIError { throw PebbleError.server(status: error.status, body: Data(error.message.utf8)) }
+        do { return try await auth.service().listFunctions().map {
+            CloudMethod(name: $0.name, description: $0.description, auth: $0.auth, module: $0.module)
+        } }
+        catch { throw translate(error, context: .functions) }
     }
 
-    public func invoke(_ name: String, input: JSONValue = .object([:])) async throws -> JSONValue {
-        var request = URLRequest(url: baseURL.appendingPathComponent("api/cloud/v1/call"))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 30
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        setEnvironmentHeader(on: &request)
-        request.httpBody = try JSONEncoder().encode(CloudMethodCall(name: name, input: input))
-        do { return try JSONDecoder().decode(CloudMethodResult.self, from: await auth.send(request)).result }
-        catch let error as AuthAPIError { throw PebbleError.server(status: error.status, body: Data(error.message.utf8)) }
-    }
-
-    private func setEnvironmentHeader(on request: inout URLRequest) {
-        request.setValue(PebbleEnvironment.current.rawValue, forHTTPHeaderField: "X-Sync-Environment")
+    /// 调用云方法，发送 JSON 参数并返回 JSON 结果。
+    public func invoke(_ name: String, body: Value = .object([:])) async throws -> Value {
+        do {
+            let data = try await auth.service().invokeFunction(name: name, input: JSONEncoder().encode(body))
+            return try JSONDecoder().decode(Value.self, from: data)
+        } catch { throw translate(error, context: .functions) }
     }
 }

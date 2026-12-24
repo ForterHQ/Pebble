@@ -1,6 +1,6 @@
 # WithDay Demo：Development 配置和验收
 
-三端共用同一数据结构，继续使用原 Pebble SDK；iOS 使用 GRDB 的模型和观察机制读取。不迁移旧 Demo 数据，也不部署 Production。导入应保留现有集合和记录。
+三个示例共用 Rust SDK。iOS 和 Android 展示 WithDay 的完整流程。鸿蒙使用同一 `todos` 集合演示登录、离线编辑和同步。以下配置针对 Development，导入时保留现有集合和记录。
 
 三端应依赖服务端同步规则的「自动订阅」，业务代码不手动订阅这些流。本地 Schema 和数据库监听只负责存储与界面刷新，不改变下发范围；「自动订阅」也不代替用户的本机同步开关。
 
@@ -13,7 +13,7 @@
 
 ## 双账号验收
 
-1. B 在「我的 → 我的二维码」出示二维码。A 在「分组管理」选择自己创建的分组，点击「扫描对方的二维码」，核对昵称后发送；也可直接填写用户 ID。三端二维码内容都是 `withday:invite:v1:<用户 ID>`，不含凭证、会话或写权限。
+1. B 在「我的 → 我的二维码」出示二维码。A 在「分组管理」选择自己创建的分组，点击「扫描对方的二维码」，核对昵称后发送；也可直接填写用户 ID。iOS 和 Android 的二维码内容都是 `withday:invite:v1:<用户 ID>`，不含凭证、会话或写权限。
 2. B 同步上线后「我的」显示待处理角标；打开「分组邀请」，此时只有邀请，不应收到分组记录、任务、倒数日或其他成员。应用未连接时不发送系统推送。
 3. B 点「同意加入」，无需手动刷新，分组应出现在切换菜单。B 完成一个组内任务，A 应看到状态更新；第三账号一直看不到组内数据。
 4. B 点「拒绝」或 A 撤回时，不同步该分组。B 退出、或被 A 移除后，组和组内记录从 B 的同步范围消失。已加入成员可阅读解散组，但不能新增或修改组内内容；解散期间不能同意加入。
@@ -28,10 +28,10 @@
 
 ## 商店测试
 
-iOS 原生在开发构建中覆盖 WITHDAY_SUBSCRIPTION_PRODUCTS（逗号分隔），使用 Xcode StoreKit 测试方案或相应 Bundle ID 的 App Store Sandbox。Android 原生通过 -PwithDaySubscriptionProducts=product1,product2 使用对应 Play Console 测试账号及商品。Flutter 按平台通过 --dart-define=WITHDAY_IOS_SUBSCRIPTIONS=... 或 --dart-define=WITHDAY_ANDROID_SUBSCRIPTIONS=... 配置。
+iOS 原生在开发构建中覆盖 WITHDAY_SUBSCRIPTION_PRODUCTS（逗号分隔），使用 Xcode StoreKit 测试方案或相应 Bundle ID 的 App Store Sandbox。Android 原生通过 -PwithDaySubscriptionProducts=product1,product2 使用对应 Play Console 测试账号及商品。
 
 商店商品、签名和测试账号未随仓库提供。权益依赖本机商店会话，没有跨商店服务端权益校验。当前 SDK 没有用户自助注销接口；后台管理员删除用户不等同于自助注销。
 
 ## 测试
 
-运行 `go test ./dome/development/check` 验证权限，并使用临时服务和真实同步协议验证 B 在连接不断开的情况下获得和失去组访问。测试需要本机 loopback。在 Flutter 项目运行 `flutter test --no-pub` 验证二维码格式、UI 和日期/提醒约束。摄像头扫码需用真机验收。
+运行 `go test ./dome/development/check` 验证权限，并使用临时服务和真实同步协议验证 B 在连接不断开的情况下获得和失去组访问。测试需要本机 loopback。摄像头扫码需用真机验收。

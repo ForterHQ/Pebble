@@ -16,7 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.net.URI
 
 internal class SessionModel(application: Application) : AndroidViewModel(application) {
     private val preferences = application.getSharedPreferences("sync.demo", Application.MODE_PRIVATE)
@@ -34,7 +34,6 @@ internal class SessionModel(application: Application) : AndroidViewModel(applica
     var error by mutableStateOf<String?>(null)
     private var accountObserver: Job? = null
     private var foreground = false
-    private var active: Pebble? = null
     private val transition = Mutex()
     private val restoration = viewModelScope.launch { try { restore() } finally { restoring = false } }
 
@@ -48,9 +47,9 @@ internal class SessionModel(application: Application) : AndroidViewModel(applica
                 if (pebble !== client) return@collect
                 if (user != null && current == null) error = null
                 user = current
-                reconcile()
             }
         }
+        viewModelScope.launch { deliverLifecycle() }
         return client
     }
 
@@ -59,30 +58,19 @@ internal class SessionModel(application: Application) : AndroidViewModel(applica
             val client = client()
             client.auth.restoreSession()
             user = client.auth.currentUser
-            reconcile()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { android.util.Log.w("Session", "Session restore: ${failure.javaClass.simpleName}") }
     }
 
     fun setForeground(value: Boolean) {
         foreground = value
-        viewModelScope.launch { reconcile() }
+        viewModelScope.launch { deliverLifecycle() }
     }
 
-    fun networkAvailable() {
-        if (foreground && user != null) viewModelScope.launch { reconcile(force = true) }
-    }
-
-    private suspend fun reconcile(force: Boolean = false) = transition.withLock {
-        val desired = pebble?.takeIf { foreground && user != null }
-        if (active === desired && !force) return@withLock
-        active?.realtime?.stop()
-        active = null
-        if (desired != null) {
-            try { desired.realtime.start(); active = desired }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { android.util.Log.w("Session", "Realtime start: ${failure.javaClass.simpleName}") }
-        }
+    private suspend fun deliverLifecycle() = transition.withLock {
+        try { pebble?.setForeground(foreground) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { android.util.Log.w("Session", "Lifecycle update: ${failure.javaClass.simpleName}") }
     }
 
     suspend fun <T> perform(operation: suspend (Pebble) -> T): T? {
@@ -126,7 +114,6 @@ internal class SessionModel(application: Application) : AndroidViewModel(applica
                 error = null
                 user = null
                 pebble = null
-                reconcile()
                 previous?.close()
                 endpoint = address
                 preferences.edit().putString("sync.endpoint", endpoint).apply()
@@ -144,7 +131,6 @@ internal class SessionModel(application: Application) : AndroidViewModel(applica
         try {
             pebble?.auth?.logout()
             user = null
-            reconcile()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { android.util.Log.w("Session", "Session removal: ${failure.javaClass.simpleName}") }
         finally { working = false }
@@ -157,8 +143,9 @@ internal class SessionModel(application: Application) : AndroidViewModel(applica
 
     private fun checkedEndpoint(input: String): String {
         if (input.isBlank() && !BuildConfig.DEBUG) error("此版本尚未配置生产服务地址。")
-        val url = input.trim().toHttpUrlOrNull()
-        require(url != null && url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null) {
+        val url = runCatching { URI(input.trim()) }.getOrNull()
+        require(url != null && url.scheme?.lowercase() in setOf("http", "https") && !url.host.isNullOrBlank() &&
+            url.rawUserInfo == null && url.rawQuery == null && url.rawFragment == null && (url.port == -1 || url.port in 1..65535)) {
             "请输入完整的 HTTP 或 HTTPS 服务地址，不含账号、查询参数或片段。"
         }
         return url.toString().removeSuffix("/")

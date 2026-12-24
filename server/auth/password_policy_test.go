@@ -67,7 +67,7 @@ func TestPasswordPolicyMinimum(t *testing.T) {
 		"channel": "email", "target": target, "purpose": "register",
 		"challenge_id": id, "code": code, "password": "abc123!xyZ9",
 	}
-	short := call(t, handler, "/api/auth/v1/verify", payload, nil)
+	short := call(t, handler, "/api/auth/v1/signup", payload, nil)
 	var failure struct {
 		Code    string
 		Message string
@@ -80,5 +80,5 @@ func TestPasswordPolicyMinimum(t *testing.T) {
 	if status := save(8, 4); status != http.StatusOK {
 		t.Fatalf("restoring the minimum of 8 returned %d", status)
 	}
-	issued(t, call(t, handler, "/api/auth/v1/verify", payload, nil))
+	issued(t, call(t, handler, "/api/auth/v1/signup", payload, nil))
 }

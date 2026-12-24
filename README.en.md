@@ -6,11 +6,11 @@ English · [简体中文](README.md)
 
 Pebble is a self-hosted, open-source Go backend with embedded Turso, bidirectional sync, user authentication, JavaScript cloud methods, and a built-in admin dashboard. Run one command to start the backend, with no separate database server or dashboard to deploy.
 
-Use the Swift, Kotlin, or Flutter SDK to let users read and write to local SQLite while offline. When a device reconnects, the SDK uploads queued writes and downloads changes the user is authorized to see.
+Use the Swift, Kotlin, or ArkTS SDK to let users read and write to local SQLite while offline. When a device reconnects, the SDK uploads queued writes and downloads changes the user is authorized to see.
 
 ## Features
 
-- **Bidirectional sync.** Mobile clients keep application data and a transaction queue in SQLite. The server captures changes from Turso and sends updates and checkpoints over an NDJSON stream. The iOS and Android SDKs share a Go sync engine.
+- **Bidirectional sync.** Mobile clients keep application data and a transaction queue in SQLite. The server captures changes from Turso and sends updates and checkpoints over an NDJSON stream. The iOS, Android, and HarmonyOS SDKs share a Rust sync engine.
 - **Collections and permissions.** Define schemas and CRUD permissions in the admin console. Publish Pebble Sync Streams to control which rows and columns reach devices. Clients can subscribe with application-specific parameters.
 - **Authentication and sessions.** Pebble supports email and password, email verification codes, and Sign in with Apple. The SDKs restore and refresh sessions. A foreground SSE connection can receive account events.
 - **Development and production.** One instance hosts independent Development and Production environments with shared admin identities. Verify collection schemas in Development before deploying them to Production.
@@ -42,22 +42,22 @@ make build
 
 ## Run the mobile demos
 
-**iOS** requires macOS, Xcode, and Swift 6.1 or later. The demo targets iOS 17 or later. From the repository root, run `make build-sync-apple` to generate the XCFramework. Open `dome/ios/SyncDemo.xcodeproj` in Xcode. Select your own signing team when running on a physical device. The Swift SDK uses GRDB to query, observe, and write local SQLite data. See the [Swift SDK guide](sdk/ios/README.md).
+**iOS** requires macOS, Xcode, and Swift 6.1 or later. The demo targets iOS 17 or later. From the repository root, run `make build-sync-apple` to generate the XCFramework. Open `dome/ios/SyncDemo.xcodeproj` in Xcode. Select your own signing team when running on a physical device. See the [Swift SDK guide](sdk/ios/README.md).
 
-**Android** runs from `dome/android/` in Android Studio. Building requires JDK 17, Go 1.26, Android SDK 36, and NDK `28.2.13676358`. The app supports API 26 and later. The debug demo defaults to `http://10.0.2.2:8090` in the emulator. See the [Android SDK guide](sdk/android/README.md).
+**Android** runs from `dome/android/` in Android Studio. Building requires JDK 17, a Rust toolchain, Android SDK 36, and NDK `28.2.13676358`. The app supports API 26 and later. The debug demo defaults to `http://10.0.2.2:8090` in the emulator. See the [Android SDK guide](sdk/android/README.md).
 
-**Flutter** runs from `dome/flutter/`. The Dart SDK connects directly to Pebble HTTP and exposes SQLite query snapshots as streams after commits. See the [Flutter SDK guide](sdk/flutter/README.md) and [demo setup](dome/flutter/README.md).
+**HarmonyOS** runs from `dome/harmony/` in DevEco Studio. Follow the [Rust SDK build guide](sdk/rust/README.md) to build the ARM64 library, HAR, and HAP.
 
-The to-do demos use the `todos` and `tags` collections and their corresponding streams. Configure those collections and streams as described in the SDK guides to connect all three apps to the same Development environment.
+Use the [demo schema and sync rules](dome/development/README.md) to configure Development. The iOS and Android apps run the full WithDay demo. The HarmonyOS app uses the same environment’s `todos` collection.
 
 ## Repository layout
 
 | Path | Purpose |
 | --- | --- |
 | [`server/cmd/pebble`](server/cmd/pebble) | Go server entry point and routing for the environments and shared admin domain. |
-| [`server/sync`](server/sync) | Sync service, protocol, rules, and the shared mobile sync engine. |
+| [`server/sync`](server/sync) | Sync service, protocol, and rules compiler. |
 | [`server/pebble`](server/pebble) | Server application core and bundled admin console. |
-| [`sdk/`](sdk) · [`dome/`](dome) | Swift, Kotlin, and Flutter SDKs and their demo apps. |
+| [`sdk/`](sdk) · [`dome/`](dome) | Rust SDK, Swift/Kotlin/ArkTS adapters, and demo apps. |
 | [`business/`](business) | JavaScript cloud method examples, type declarations, and Go extension guidance. |
 
 ## Documentation and tests
@@ -71,8 +71,6 @@ The linked technical guides are in Chinese.
 make test        # Run Go tests
 make test-swift  # Build the XCFramework and run Swift tests; requires Xcode
 make test-e2e    # Test Swift, HTTP, Turso, and local SQLite with temporary data; requires Xcode and Python 3
-make test-flutter
-make test-flutter-e2e
 ```
 
 ## License

@@ -583,7 +583,7 @@ func TestCloudMethodRegistrationRetriesAndCommitsOnce(t *testing.T) {
 		return nil
 	})
 	email := "cloud-registration@example.test"
-	challenge := request(t, handler, "POST", "/api/auth/v1/challenges", "", map[string]any{
+	challenge := request(t, handler, "POST", "/api/auth/v1/otp/send", "", map[string]any{
 		"channel": "email", "target": email, "purpose": "register", "locale": "zh-CN",
 	})
 	cloudResponse(t, challenge, 200, "challenge_id")
@@ -598,7 +598,7 @@ func TestCloudMethodRegistrationRetriesAndCommitsOnce(t *testing.T) {
 		"password": "A secure random password 3947!", "device_id": "00000000-0000-4000-8000-000000000152",
 		"device_platform": "test", "device_model": "Test", "device_os_version": "1", "app_version": "1", "app_build": "1",
 	}
-	response := request(t, handler, "POST", "/api/auth/v1/verify", "", registration)
+	response := request(t, handler, "POST", "/api/auth/v1/signup", "", registration)
 	cloudResponse(t, response, 200, "record")
 	var account struct{ Record struct{ ID string } }
 	if err := json.Unmarshal(response.Body.Bytes(), &account); err != nil || account.Record.ID == "" {
@@ -636,7 +636,7 @@ func TestCloudMethodRegistrationRetriesAndCommitsOnce(t *testing.T) {
 	}
 	waitStatus("succeeded")
 	cloudResponse(t, request(t, handler, "GET", path+"/runs", admin, nil), 200, `"attempts":2`)
-	cloudResponse(t, request(t, handler, "POST", "/api/auth/v1/verify", "", registration), 400, "VERIFICATION_FAILED")
+	cloudResponse(t, request(t, handler, "POST", "/api/auth/v1/signup", "", registration), 400, "OTP_ALREADY_USED")
 	cloudCount(t, app, tasks, 1)
 	records, err := app.FindAllRecords(tasks)
 	if err != nil || len(records) != 1 || records[0].GetString(CreatedByField) != account.Record.ID {

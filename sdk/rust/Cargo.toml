@@ -1,0 +1,32 @@
+[workspace]
+members = ["crates/*", "bindings", "demo"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+
+[workspace.dependencies]
+rusqlite = { version = "0.40.2", features = ["bundled", "hooks"] }
+thiserror = "2"
+tokio = { version = "1.46", features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+uniffi = { version = "0.29.5", features = ["tokio"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["http2", "rustls-tls-webpki-roots"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
+base64 = "0.22"
+ring = "0.17"
+url = "2"
+bytes = "1"
+memchr = "2"
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+codegen-units = 1
+
+# Darwin's loader requires aligned symbol tables in host procedural macros.
+[profile.release.build-override]
+strip = "none"

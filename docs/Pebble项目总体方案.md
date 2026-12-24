@@ -14,7 +14,7 @@ Pebble 是可扩展后端平台，不自带待办、标签、打卡等产品业�
 | --- | --- |
 | 服务端 | Go 单进程，管理后台嵌入服务端可执行文件 |
 | 服务端数据库 | Turso 数据库，通过 Turso Go 绑定接入；服务端业务 SQL、事务、迁移必须走统一数据库适配层 |
-| iOS 客户端 | Swift SDK 通过 Go XCFramework 操作本地 SQLite，保存同步投影和离线 CRUD 队列 |
+| 移动端客户端 | iOS、Android、鸿蒙共用 Rust SDK，由 Swift、Kotlin 和 ArkTS 接入，使用 SQLite 保存同步投影和离线 CRUD 队列 |
 | 数据同步 | 服务进程内置双向同步引擎，直接读取 Turso CDC，通过桶检查点和长连接下发，经应用上传连接器接收本地事务 |
 | 控制台 | 沿用项目内原有管理后台并中文化、Pebble 品牌化；不另写一套管理后台。后台含认证、云数据库、云存储等平台模块 |
 | 平台名与目录 | 产品统一称 Pebble；根目录为 `server/`，不增加 `pebble-server/` 包装目录。不同端和业务模块各自独立目录 |
@@ -25,9 +25,11 @@ Pebble 是可扩展后端平台，不自带待办、标签、打卡等产品业�
 ```text
 server/                 Go 平台服务、认证、同步、Turso 适配、内嵌后台
 server/pebble/          Pebble Go 平台核心与直接修改的管理后台源码
-server/sync/          同步服务端、Go 客户端、Sync Streams 和协议
-sdk/ios/                 Pebble Swift SDK
-sdk/android/             Pebble Kotlin SDK
+server/sync/          同步服务端、协议测试、Sync Streams 和协议
+sdk/rust/             Pebble Rust SDK 核心与平台绑定
+sdk/ios/              Pebble Swift 接入层
+sdk/android/          Pebble Kotlin 接入层
+sdk/harmony/          Pebble ArkTS 接入层
 dome/ios/                iOS 示例应用
 dome/android/            Android 示例应用和 Gradle 工程入口
 business/<module>/       可选业务模块；不随平台默认启用
@@ -55,13 +57,13 @@ iOS Debug 默认连 Development，Release 默认连 Production；环境地址允
 
 `users` 是唯一内置业务表。系统字段及系统表由服务端版本和数据库迁移管理；可由控制台配置并部署的只有 `users` 上的自定义字段和自定义集合。用户额外扩展资料保存在 JSON `extra` 中，便于渐进扩展。管理员账号独立于环境用户数据库。
 
-认证模块可单独启用或关闭，认证页面在中文控制台按模块维护。邮箱注册/登录和 Apple 登录等方式按提供方配置。第三方身份通过稳定的 provider + subject 绑定到账户；若第三方邮箱已属于另一账号，必须先让用户证明原账户所有权，再显式绑定，不能仅凭邮箱自动合并。账户绑定要求目标身份未被其他用户占用。Swift SDK 负责登录、会话保存/刷新、请求签名和登出；令牌/会话按 Development、Production 和用户隔离。
+认证模块可单独启用或关闭，认证页面在中文控制台按模块维护。邮箱注册/登录和 Apple 登录等方式按提供方配置。第三方身份通过稳定的 provider + subject 绑定到账户；若第三方邮箱已属于另一账号，必须先让用户证明原账户所有权，再显式绑定，不能仅凭邮箱自动合并。账户绑定要求目标身份未被其他用户占用。Rust SDK 负责认证请求、会话刷新、请求签名和登出。各平台保存当前服务地址和环境的会话凭证。
 
 ## 数据与写入规则
 
 客户端业务写入先在本地 SQLite 提交并进入 CRUD 队列。上传连接器逐个提交事务，服务端在同一事务中校验集合权限、写入业务记录和保存幂等收据。队列排空后，客户端申请写检查点，等待 Turso CDC 复制位点覆盖该事务。
 
-服务端用 Pebble Sync Streams 定义投影与授权范围，从 Turso CDC 生成桶操作并通过 `/sync/stream` 发送检查点和增量。客户端校验检查点后更新本地 SQLite，重连时用本地桶游标续传。手动同步和自动同步共用 Go 引擎。具体接口见[当前实现与协议](当前实现与协议.md)。
+服务端用 Pebble Sync Streams 定义投影与授权范围，从 Turso CDC 生成桶操作并通过 `/sync/stream` 发送检查点和增量。客户端校验检查点后更新本地 SQLite，重连时用本地桶游标续传。手动同步和持续同步共用 Rust 引擎。具体接口见[当前实现与协议](当前实现与协议.md)。
 
 请求完整性使用会话密钥 HMAC 签名、时间戳、方法/路径/查询/请求体摘要，服务器限制时间窗口。HTTP 签名不引入用户已明确拒绝的随机 `nonce` 参数；所有有副作用接口仍须以 `request_id` 或一次性业务凭证实现幂等、防止重复执行。敏感服务只允许 HTTPS。
 

@@ -1,0 +1,32 @@
+[package]
+name = "pebble-bindings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "pebble_core_bridge"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[features]
+default = ["mobile"]
+mobile = ["dep:uniffi"]
+harmony = []
+bindgen = ["mobile", "uniffi/cli"]
+
+[dependencies]
+pebble = { path = "../crates/pebble" }
+tokio.workspace = true
+tokio-util.workspace = true
+uniffi = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[[bin]]
+name = "pebble-bindgen"
+path = "src/bindgen.rs"
+required-features = ["bindgen"]
+
+[dev-dependencies]
+tempfile = "3"

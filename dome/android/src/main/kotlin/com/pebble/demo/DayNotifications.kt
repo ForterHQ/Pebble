@@ -20,7 +20,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import java.time.*
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -54,47 +53,6 @@ internal object DayNotifications {
 
     fun permission(context: Context): Boolean = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
     fun preferences(context: Context) = context.getSharedPreferences(STORAGE, Context.MODE_PRIVATE)
-
-    fun plan(account: String, snapshot: TodoSnapshot, enabled: Boolean, now: Instant = Instant.now()): List<DayAlert> {
-        if (!enabled) return emptyList()
-        val disabled = snapshot.groups.filter(Workspace::dissolved).map(Workspace::id).toSet()
-        val rules = snapshot.reminders.associate { (it.kind to it.record) to it.rule }
-        val local = ZoneId.systemDefault()
-        val result = mutableListOf<DayAlert>()
-        for (task in snapshot.todos) {
-            if (task.isArchived || task.isCompleted || task.status == "closed" || task.groupID in disabled) continue
-            val schedule = task.schedule
-            val rule = rules["task" to task.id] ?: schedule.reminder
-            val parts = rule.split(':')
-            if (schedule.kind == "none" || parts.size != 2) continue
-            val minutes = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: continue
-            val due = runCatching {
-                val zone = ZoneId.of(schedule.zone)
-                when {
-                    parts[0] == "at" && minutes <= 7289654399 -> Instant.ofEpochSecond(minutes)
-                    schedule.kind == "all_day" && parts[0] == "morning" && minutes < 11520 ->
-                        LocalDate.parse(schedule.start).minusDays(minutes / 1440).atTime(LocalTime.of((minutes % 1440 / 60).toInt(), (minutes % 60).toInt())).atZone(zone).toInstant()
-                    schedule.kind in setOf("scheduled", "range") && parts[0] == "before" && minutes <= 10080 ->
-                        LocalDateTime.parse(schedule.start).atZone(zone).toInstant().minusSeconds(minutes * 60)
-                    else -> null
-                }
-            }.getOrNull()
-            if (due != null && due > now) result += DayAlert(account, "task", task.id, task.title, task.note.ifBlank { "任务提醒" }, due.toEpochMilli())
-        }
-        for (event in snapshot.countdowns) {
-            if (event.archivedAt.isNotEmpty() || event.groupID in disabled) continue
-            val days = (rules["countdown" to event.id] ?: event.reminder).toLongOrNull()?.takeIf { it in setOf(1L, 2L, 3L, 7L) } ?: continue
-            val source = runCatching { LocalDate.parse(event.targetDate) }.getOrNull() ?: continue
-            var reference = now.atZone(local).toLocalDate().plusDays(days)
-            repeat(if (event.repeat == "none") 1 else 4) {
-                val next = nextOccurrence(source, reference, event.repeat, event.calendar == "lunar") ?: return@repeat
-                val date = next.minusDays(days).atTime(9, 0).atZone(local).toInstant()
-                if (date > now) result += DayAlert(account, "countdown", event.id, event.title, event.note.ifBlank { "还有 $days 天" }, date.toEpochMilli())
-                reference = next.plusDays(1)
-            }
-        }
-        return result.sortedBy { it.at }.take(56)
-    }
 
     private fun alarmIntent(context: Context, key: String) = Intent(context, DayAlarmReceiver::class.java)
         .setAction(ALARM).setData(Uri.Builder().scheme("withday-demo").authority("reminder").appendPath(key).build())

@@ -377,18 +377,27 @@ streams:
 	awaitField := func(column string, want json.RawMessage, title string) {
 		t.Helper()
 		for _, db := range []*local.DB{a, b} {
-			if err := db.Receive(ctx, transport, schemaStream, func(local.Status) bool {
-				rows, err := db.Rows(ctx, "notes", "")
-				if err != nil {
-					return false
-				}
-				for _, row := range rows {
-					if string(row["id"]) == `"`+id+`"` {
-						return string(row[column]) == string(want) && string(row["title"]) == `"`+title+`"`
+			// A published schema change ends an existing stream. Reconnect once
+			// with the persisted offsets, as the mobile sync driver does.
+			receive := func() error {
+				return db.Receive(ctx, transport, schemaStream, func(local.Status) bool {
+					rows, err := db.Rows(ctx, "notes", "")
+					if err != nil {
+						return false
 					}
-				}
-				return false
-			}); err != nil {
+					for _, row := range rows {
+						if string(row["id"]) == `"`+id+`"` {
+							return string(row[column]) == string(want) && string(row["title"]) == `"`+title+`"`
+						}
+					}
+					return false
+				})
+			}
+			err := receive()
+			if errors.Is(err, io.EOF) {
+				err = receive()
+			}
+			if err != nil {
 				t.Fatalf("wait for %s=%s at title %s: %v", column, want, title, err)
 			}
 		}

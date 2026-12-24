@@ -19,7 +19,7 @@ import (
 func TestUserEventsDeliverCommittedProfilesToCurrentAccount(t *testing.T) {
 	service, handler := testService(t)
 	first := register(t, service, handler, "events@example.test")
-	second := issued(t, call(t, handler, "/api/auth/v1/password/login", map[string]any{
+	second := issued(t, call(t, handler, "/api/auth/v1/signin/password", map[string]any{
 		"channel": "email", "target": "events@example.test", "password": "A secure random password 3947!",
 	}, nil))
 	other := register(t, service, handler, "other-events@example.test")
@@ -110,7 +110,7 @@ func TestUserEventsDeliverCommittedProfilesToCurrentAccount(t *testing.T) {
 
 	update := func(name string) {
 		t.Helper()
-		response := call(t, handler, "/api/auth/v1/me/profile", map[string]string{"name": name}, &first)
+		response := call(t, handler, "/api/auth/v1/user", map[string]string{"name": name}, &first)
 		if response.Code != http.StatusOK {
 			t.Fatalf("profile write got %d: %s", response.Code, response.Body)
 		}
@@ -131,7 +131,7 @@ func TestUserEventsDeliverCommittedProfilesToCurrentAccount(t *testing.T) {
 	}
 	cancelOther()
 
-	if response := call(t, handler, "/api/auth/v1/me/sessions/revoke", map[string]string{"session_id": second.SessionID}, &first); response.Code != http.StatusOK {
+	if response := call(t, handler, "/api/auth/v1/sessions/{id}", map[string]string{"session_id": second.SessionID}, &first); response.Code != http.StatusOK {
 		t.Fatalf("revoke returned %d: %s", response.Code, response.Body)
 	}
 	// A committed profile change wakes streams immediately for revalidation.

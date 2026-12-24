@@ -1,0 +1,22 @@
+[package]
+name = "pebble"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tokio.workspace = true
+tokio-util.workspace = true
+ring.workspace = true
+serde_json.workspace = true
+pebble-core = { path = "../pebble-core" }
+pebble-database = { path = "../pebble-database" }
+pebble-transport = { path = "../pebble-transport" }
+pebble-sync = { path = "../pebble-sync" }
+pebble-auth = { path = "../pebble-auth" }
+pebble-users = { path = "../pebble-users" }
+pebble-functions = { path = "../pebble-functions" }
+
+[dev-dependencies]
+rusqlite.workspace = true
+tempfile = "3"

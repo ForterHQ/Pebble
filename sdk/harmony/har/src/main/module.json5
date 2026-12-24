@@ -1,0 +1,7 @@
+{
+  "module": {
+    "name": "pebble_rust_database",
+    "type": "har",
+    "deviceTypes": ["phone", "tablet"]
+  }
+}

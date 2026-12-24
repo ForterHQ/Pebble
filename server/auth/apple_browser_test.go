@@ -33,7 +33,7 @@ func TestAppleBrowserCallbackUsesSingleChallengeAndRequiresVerifier(t *testing.T
 	}); w.Code != 200 {
 		t.Fatalf("enable browser-only Apple: %d %s", w.Code, w.Body)
 	}
-	if w := call(t, handler, "/api/auth/v1/oauth/prepare", map[string]string{"provider": "apple"}, nil); w.Code != 400 {
+	if w := call(t, handler, "/api/auth/v1/oauth/authorize", map[string]string{"provider": "apple"}, nil); w.Code != 400 {
 		t.Fatalf("native flow accepted browser-only settings: %d", w.Code)
 	}
 
@@ -45,7 +45,7 @@ func TestAppleBrowserCallbackUsesSingleChallengeAndRequiresVerifier(t *testing.T
 	}
 	prepare := func() browserChallenge {
 		t.Helper()
-		prepared := call(t, handler, "/api/auth/v1/oauth/prepare", map[string]string{
+		prepared := call(t, handler, "/api/auth/v1/oauth/authorize", map[string]string{
 			"provider": "apple", "platform": "android", "code_challenge": base64.RawURLEncoding.EncodeToString(digest[:]),
 		}, nil)
 		var challenge browserChallenge
@@ -82,7 +82,7 @@ func TestAppleBrowserCallbackUsesSingleChallengeAndRequiresVerifier(t *testing.T
 
 	complete := func(proof, code string) {
 		t.Helper()
-		response := call(t, handler, "/api/auth/v1/oauth/complete", map[string]string{
+		response := call(t, handler, "/api/auth/v1/oauth/exchange", map[string]string{
 			"challenge_id": challenge.ID, "state": challenge.State, "code_verifier": proof, "device_platform": "android",
 		}, nil)
 		if response.Code != 400 || !strings.Contains(response.Body.String(), code) {
@@ -104,7 +104,7 @@ func TestAppleBrowserCallbackUsesSingleChallengeAndRequiresVerifier(t *testing.T
 		}
 		return oauth.Identity{Subject: "verified-apple-user"}, nil
 	})
-	session := issued(t, call(t, handler, "/api/auth/v1/oauth/complete", map[string]string{
+	session := issued(t, call(t, handler, "/api/auth/v1/oauth/exchange", map[string]string{
 		"challenge_id": challenge.ID, "state": challenge.State, "code_verifier": verifier, "device_platform": "android",
 	}, nil))
 	if session.Record.AccountType != "registered" {

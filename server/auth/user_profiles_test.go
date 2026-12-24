@@ -33,7 +33,7 @@ func TestUserProfilesUseSignedDisplayProjectionAndVersions(t *testing.T) {
 		if picture != nil {
 			body["avatar_jpeg"] = picture
 		}
-		if w := call(t, h, "/api/auth/v1/me/profile", body, &target); w.Code != http.StatusOK {
+		if w := call(t, h, "/api/auth/v1/user", body, &target); w.Code != http.StatusOK {
 			t.Fatalf("save: %d %s", w.Code, w.Body)
 		}
 	}

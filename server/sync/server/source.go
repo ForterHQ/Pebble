@@ -375,19 +375,20 @@ func tableColumns(ctx context.Context, tx *sql.Tx, table string) ([]streams.Colu
 		}
 		break
 	}
-	if err := annotateEnumColumns(ctx, tx, table, columns); err != nil {
+	if err := annotateClientColumns(ctx, tx, table, columns); err != nil {
 		return nil, err
 	}
 	return columns, nil
 }
 
-func annotateEnumColumns(ctx context.Context, tx *sql.Tx, table string, columns []streams.Column) error {
+func annotateClientColumns(ctx context.Context, tx *sql.Tx, table string, columns []streams.Column) error {
 	var hasCollections bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='_collections' AND type='table')").Scan(&hasCollections); err != nil || !hasCollections {
 		return err
 	}
-	var fields string
-	err := tx.QueryRowContext(ctx, "SELECT fields FROM _collections WHERE name=? COLLATE NOCASE", table).Scan(&fields)
+	var fields, collectionType string
+	var system bool
+	err := tx.QueryRowContext(ctx, "SELECT fields,type,system FROM _collections WHERE name=? COLLATE NOCASE", table).Scan(&fields, &collectionType, &system)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -395,27 +396,54 @@ func annotateEnumColumns(ctx context.Context, tx *sql.Tx, table string, columns 
 		return err
 	}
 	var schema []struct {
-		Name      string
-		Type      string
-		ValueType string
-		MaxSelect int
+		Name         string
+		Type         string
+		ValueType    string
+		MaxSelect    int
+		Hidden       bool
+		CollectionID string `json:"collectionId"`
 	}
 	if err := json.Unmarshal([]byte(fields), &schema); err != nil {
 		return err
 	}
-	enums := make(map[string]string)
 	for _, field := range schema {
-		if field.Type != "select" || (field.ValueType != "int" && field.ValueType != "text") {
-			continue
+		var logicalType string
+		switch field.Type {
+		case "select":
+			if field.ValueType == "int" || field.ValueType == "text" {
+				logicalType = "enum_" + field.ValueType
+				if field.MaxSelect > 1 {
+					logicalType += "_array"
+				}
+			}
+		case "bool", "json", "relation":
+			logicalType = field.Type
+			if field.Type == "relation" && field.MaxSelect > 1 {
+				logicalType += "_array"
+			}
+		case "file":
+			if field.MaxSelect > 1 {
+				logicalType = "file_array"
+			}
+		case "date", "autodate":
+			logicalType = "date"
+		case "geoPoint":
+			logicalType = "geo"
 		}
-		logicalType := "enum_" + field.ValueType
-		if field.MaxSelect > 1 {
-			logicalType += "_array"
+		for i := range columns {
+			if columns[i].Name != field.Name {
+				continue
+			}
+			columns[i].LogicalType = logicalType
+			if field.Type == "relation" {
+				columns[i].RelationTarget = field.CollectionID
+				columns[i].RelationMany = field.MaxSelect > 1
+			}
+			columns[i].ClientWritable = !system && collectionType == "base" && table != "users" &&
+				field.Name != "id" && field.Name != CreatedByField && !field.Hidden &&
+				field.Type != "password" && field.Type != "autodate" && field.Type != "file"
+			break
 		}
-		enums[field.Name] = logicalType
-	}
-	for i := range columns {
-		columns[i].LogicalType = enums[columns[i].Name]
 	}
 	return nil
 }

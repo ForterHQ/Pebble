@@ -8,7 +8,7 @@ import (
 func TestSecureTransportTrustBoundary(t *testing.T) {
 	t.Setenv("PEBBLE_PUBLIC_URL", "https://sync.example.com")
 	t.Setenv("PEBBLE_TRUSTED_PROXY_CIDRS", "10.0.0.0/8")
-	r := httptest.NewRequest("POST", "http://sync.example.com/api/auth/v1/verify", nil)
+	r := httptest.NewRequest("POST", "http://sync.example.com/api/auth/v1/signup", nil)
 	r.Header.Set("X-Forwarded-Proto", "https")
 	r.RemoteAddr = "203.0.113.1:2222"
 	if secureTransport(r) {

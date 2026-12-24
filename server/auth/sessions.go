@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/pebble/pebble/core"
@@ -23,25 +24,53 @@ type Session struct {
 	DeviceID  string `db:"device_id" json:"device_id"`
 }
 type User struct {
+	Email        string         `json:"email,omitempty"`
+	Phone        string         `json:"phone,omitempty"`
 	ID           string         `json:"id"`
 	CollectionID string         `json:"collectionId"`
 	Name         string         `json:"name"`
 	Avatar       string         `json:"avatar,omitempty"`
+	AvatarURL    string         `json:"avatar_url,omitempty"`
 	AccountType  string         `json:"account_type"`
 	Status       string         `json:"status"`
 	Updated      string         `json:"updated"`
 	Extra        map[string]any `json:"extra"`
 }
 
+func isCredentialField(field core.Field) bool {
+	switch strings.ToLower(field.GetName()) {
+	case "password", "passwordconfirm", "password_confirm":
+		return true
+	}
+	return field.Type() == core.FieldTypePassword
+}
+
 func UserFromRecord(r *core.Record) User {
 	extra := map[string]any{}
 	for _, field := range r.Collection().Fields {
-		if field.GetSystem() || field.GetHidden() || field.Type() == core.FieldTypePassword || field.GetName() == "id" {
+		if field.GetSystem() || field.GetHidden() || isCredentialField(field) || field.GetName() == "id" {
 			continue
 		}
 		extra[field.GetName()] = r.Get(field.GetName())
 	}
 	return User{ID: r.Id, CollectionID: r.Collection().Id, Name: r.GetString("name"), Avatar: r.GetString("avatar"), AccountType: r.GetString("account_type"), Status: r.GetString("status"), Updated: r.GetString("updated"), Extra: extra}
+}
+
+func (s *Service) userView(app core.App, session Session, record *core.Record) User {
+	view := UserFromRecord(record)
+	var contacts []Identity
+	if err := app.DB().NewQuery(`SELECT provider,subject_normalized FROM _auth_identities WHERE user_id={:user} AND disabled_at IS NULL AND verified_at IS NOT NULL AND provider IN ('email','phone') ORDER BY verified_at,id`).Bind(dbx.Params{"user": record.Id}).All(&contacts); err == nil {
+		for _, contact := range contacts {
+			switch contact.Provider {
+			case "email":
+				view.Email = contact.Subject
+			case "phone":
+				view.Phone = contact.Subject
+			}
+		}
+	}
+	view.AvatarURL = s.avatarURL(session, record)
+	return view
 }
 
 func setUserExtra(r *core.Record, values map[string]any) error {
@@ -50,7 +79,10 @@ func setUserExtra(r *core.Record, values map[string]any) error {
 		if field == nil {
 			return errors.New("扩展字段不存在：" + key)
 		}
-		if field.GetSystem() {
+		if isCredentialField(field) {
+			return errors.New("扩展资料不能包含密码字段：" + key)
+		}
+		if field.GetSystem() || key == "id" {
 			return errors.New("不能通过扩展资料修改用户内置字段：" + key)
 		}
 		if field.GetHidden() {
@@ -62,13 +94,14 @@ func setUserExtra(r *core.Record, values map[string]any) error {
 }
 
 type Credentials struct {
-	Access     string `json:"access_token"`
-	Refresh    string `json:"refresh_token"`
-	SessionID  string `json:"session_id"`
-	KeyID      string `json:"key_id"`
-	SigningKey string `json:"signing_key"`
-	Expires    int64  `json:"expires_at"`
-	Record     User   `json:"record"`
+	LinkedIdentity *Identity `json:"linked_identity,omitempty"`
+	Access         string    `json:"access_token"`
+	Refresh        string    `json:"refresh_token"`
+	SessionID      string    `json:"session_id"`
+	KeyID          string    `json:"key_id"`
+	SigningKey     string    `json:"signing_key"`
+	Expires        int64     `json:"expires_at"`
+	Record         User      `json:"record"`
 }
 
 func (s *Service) getSession(app core.App, keyid string) (Session, error) {
@@ -215,7 +248,7 @@ func (s *Service) newRefreshToken(app core.App, sessionID string, now int64) (st
 }
 
 func (s *Service) issueAccess(app core.App, row Session, u *core.Record, key, refresh string, now int64, p Policy) (Credentials, error) {
-	c := Credentials{Access: random(32), Refresh: refresh, SessionID: row.ID, KeyID: row.KeyID, SigningKey: key, Expires: now + int64(p.Access), Record: UserFromRecord(u)}
+	c := Credentials{Access: random(32), Refresh: refresh, SessionID: row.ID, KeyID: row.KeyID, SigningKey: key, Expires: now + int64(p.Access), Record: s.userView(app, row, u)}
 	_, err := app.DB().NewQuery(`INSERT INTO _auth_access_tokens(token_hash,session_id,issued_at,expires_at) VALUES({:hash},{:session},{:now},{:expires})`).Bind(dbx.Params{"hash": hash(c.Access), "session": row.ID, "now": now, "expires": c.Expires}).Execute()
 	return c, err
 }

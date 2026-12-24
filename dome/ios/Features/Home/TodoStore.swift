@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PebbleSDK
+import PebbleRustDatabase
 
 /// Owns the home screen's local snapshot and its sync lifecycle.
 @MainActor
@@ -36,9 +37,8 @@ final class TodoStore {
             let database = pebble.database
             userID = session.user?.id ?? ""
             users = pebble.users
-            try await database.replaceSchema(TodoSchema.schema)
-            let repository = TodoRepository(database: database)
-            let snapshots = try await repository.observe()
+            let repository = TodoRepository(database: database, demo: try await database.openDemo())
+            let snapshots = try repository.observe()
             let events = try await database.events()
             let statuses = try await database.syncStatuses()
             self.repository = repository
@@ -84,12 +84,18 @@ final class TodoStore {
         try await operation(repository)
     }
 
+    func reminderPlan(now: Date) async throws -> [ReminderAlert] {
+        guard let repository else { return [] }
+        return try await repository.demo.planReminders(now: Int64(now.timeIntervalSince1970),
+            zone: TimeZone.current.identifier)
+    }
+
     func refresh() async {
         guard ready, syncEnabled, !refreshing, let repository else { return }
         refreshing = true
         defer { refreshing = false }
         do {
-            try await repository.database.synchronize()
+            _ = try await repository.database.synchronize()
         } catch PebbleError.syncPaused {
             return
         } catch {
@@ -98,7 +104,7 @@ final class TodoStore {
     }
 
     func saveTask(id: String?, title: String, note: String, tagIDs: Set<String>, schedule: TaskSchedule, groupID: String, writeDefaultReminder: Bool) async throws {
-        try await perform { try await $0.saveTask(id: id, title: title, note: note, tagIDs: groupID.isEmpty ? tagIDs : [], schedule: schedule, groupID: groupID, writeDefaultReminder: writeDefaultReminder) }
+        try await perform { try await $0.saveTask(id: id, title: title, note: note, tagIDs: tagIDs, schedule: schedule, groupID: groupID, writeDefaultReminder: writeDefaultReminder) }
     }
 
     func toggle(_ todo: Todo) async {
@@ -112,7 +118,7 @@ final class TodoStore {
 
     func stamp(_ collection: String, _ id: String, _ field: String, enabled: Bool) async {
         do {
-            try await perform { try await $0.update(collection, id, [field: .string(enabled ? TaskSchedule.timestamp() : "")]) }
+            try await perform { try await $0.stamp(collection, id, field, enabled: enabled) }
         } catch { self.error = error.localizedDescription }
     }
 
@@ -141,14 +147,11 @@ final class TodoStore {
     }
 
     func saveGroup(_ id: String?, _ name: String, _ detail: String) async throws {
-        try await perform { try await $0.mutate("withday_groups", id: id, values: [
-            "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
-            "detail": .string(detail.trimmingCharacters(in: .whitespacesAndNewlines)),
-        ]) }
+        try await perform { try await $0.saveGroup(id, name, detail) }
     }
 
     func changeGroup(_ id: String, dissolved: Bool) async throws {
-        try await perform { try await $0.update("withday_groups", id, ["dissolved_at": .string(dissolved ? TaskSchedule.timestamp() : "")]) }
+        try await perform { try await $0.stamp("withday_groups", id, "dissolved_at", enabled: dissolved) }
     }
 
     func deleteGroup(_ id: String) async throws {
@@ -156,28 +159,15 @@ final class TodoStore {
     }
 
     func invite(_ group: Workspace, _ user: String) async throws {
-        try await perform { try await $0.mutate("withday_invites", id: nil, values: [
-            "group_id": .string(group.id), "group_name": .string(group.name),
-            "invited_user_id": .string(user), "status": .string("pending"),
-        ]) }
+        try await perform { try await $0.invite(group, user) }
     }
 
     func respond(_ id: String, _ status: String) async throws {
-        try await perform { try await $0.update("withday_invites", id, ["status": .string(status)]) }
+        try await perform { try await $0.respond(id, status) }
     }
 
     func reminderOverride(kind: String, id: String) -> ReminderOverride? {
         reminderRules.first { $0.kind == kind && $0.recordID == id }
-    }
-
-    func setReminder(kind: String, id: String, rule: String) async throws {
-        let existing = reminderOverride(kind: kind, id: id)
-        if rule.isEmpty {
-            if let existing { try await perform { try await $0.remove("withday_reminders", existing.id) } }
-            return
-        }
-        try await perform { try await $0.mutate("withday_reminders", id: existing?.id, values: existing == nil ?
-            ["kind": .string(kind), "record_id": .string(id), "rule": .string(rule)] : ["rule": .string(rule)]) }
     }
 
     func deleteCountdown(_ countdown: Countdown) async {

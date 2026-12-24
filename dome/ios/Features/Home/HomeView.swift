@@ -70,9 +70,6 @@ struct HomeView: View {
             TaskEditorSheet(todo: route.todo, tags: store.groupID.isEmpty ? store.tags : [], readOnly: !store.writable || route.todo?.isArchived == true,
                             reminderOverride: override?.rule, canSetDefault: canSetDefault) { title, note, ids, schedule in
                 try await store.saveTask(id: route.todo?.id, title: title, note: note, tagIDs: ids, schedule: schedule, groupID: store.groupID, writeDefaultReminder: canSetDefault)
-                if !canSetDefault, let todo = route.todo {
-                    try await store.setReminder(kind: "task", id: todo.id, rule: schedule.kind == .none ? "" : schedule.reminder)
-                }
                 editor = nil
             }
         }

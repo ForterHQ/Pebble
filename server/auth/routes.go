@@ -82,44 +82,31 @@ func (s *Service) bind(e *core.ServeEvent) {
 			"mode":                 s.Mode,
 		})
 	})
-	e.Router.POST("/api/auth/v1/challenges", s.sendCode)
-	e.Router.POST("/api/auth/v1/verify", s.verifyCode)
-	e.Router.POST("/api/auth/v1/password/login", s.passwordLogin)
+	e.Router.POST("/api/auth/v1/otp/send", s.sendCode).BindFunc(func(re *core.RequestEvent) error {
+		if re.Request.Header.Get("Authorization") != "" {
+			return s.Middleware(false).Func(re)
+		}
+		return re.Next()
+	})
+	e.Router.POST("/api/auth/v1/otp/verify", s.verifyCode)
+	e.Router.POST("/api/auth/v1/signup", s.verifyCode)
+	e.Router.POST("/api/auth/v1/signin/password", s.passwordLogin)
 	e.Router.POST("/api/auth/v1/password/reset", s.resetPassword)
-	e.Router.POST("/api/auth/v1/anonymous", s.anonymous)
-	e.Router.POST("/api/auth/v1/refresh", s.refreshRoute)
-	e.Router.POST("/api/auth/v1/logout", s.logoutRoute)
-	e.Router.GET("/api/auth/v1/me", func(re *core.RequestEvent) error { return re.JSON(200, UserFromRecord(re.Auth)) }).Bind(s.Middleware(true))
+	e.Router.POST("/api/auth/v1/signin/anonymous", s.anonymous)
+	e.Router.POST("/api/auth/v1/session/refresh", s.refreshRoute)
+	e.Router.POST("/api/auth/v1/signout", s.logoutRoute)
+	e.Router.GET("/api/auth/v1/user", func(re *core.RequestEvent) error {
+		return re.JSON(200, s.userView(re.App, re.Get("authSession").(Session), re.Auth))
+	}).Bind(s.Middleware(true))
 	e.Router.GET("/api/auth/v1/events", s.streamEvents).Bind(s.Middleware(false), apis.SkipSuccessActivityLog())
-	e.Router.POST("/api/auth/v1/me/profile", s.updateProfile).Bind(s.Middleware(true))
-	e.Router.GET("/api/auth/v1/me/avatar", s.serveAvatar).Bind(s.Middleware(false))
+	e.Router.PATCH("/api/auth/v1/user", s.updateProfile).Bind(s.Middleware(true))
+	e.Router.GET("/api/auth/v1/user/avatar", s.serveAvatar).Bind(s.Middleware(false))
 	e.Router.GET("/api/auth/v1/users/{id}", s.readUserProfile).Bind(s.Middleware(false))
 	e.Router.POST("/api/auth/v1/users/lookup", s.lookupUserProfiles).Bind(s.MiddlewareWithBodyLimit(false, 8192))
+	e.Router.GET("/api/auth/v1/profiles/events", s.streamProfiles).Bind(s.Middleware(false), apis.SkipSuccessActivityLog())
+	e.Router.GET("/api/auth/v1/profile-image/{id}/{version}", s.serveProfileImage).Bind(apis.SkipSuccessActivityLog())
 	e.Router.GET("/api/auth/v1/users/{id}/avatar/{version}", s.readUserAvatar).Bind(s.Middleware(false))
-	e.Router.POST("/api/auth/v1/me/extra", func(re *core.RequestEvent) error {
-		var req struct {
-			Extra map[string]any `json:"extra"`
-		}
-		if read(re, &req) != nil || req.Extra == nil {
-			return fail(re, 400, "INVALID_INPUT", "扩展资料格式无效")
-		}
-		raw, err := json.Marshal(req.Extra)
-		if err != nil || len(raw) > 262144 {
-			return fail(re, 400, "INVALID_INPUT", "扩展资料不能超过 256 KB")
-		}
-		u, err := re.App.FindRecordById("users", re.Auth.Id)
-		if err != nil {
-			return err
-		}
-		if err = setUserExtra(u, req.Extra); err != nil {
-			return fail(re, 400, "INVALID_INPUT", err.Error())
-		}
-		if err = re.App.Save(u); err != nil {
-			return fail(re, 400, "SAVE_FAILED", "扩展资料保存失败")
-		}
-		return re.JSON(200, UserFromRecord(u))
-	}).Bind(s.Middleware(true))
-	e.Router.GET("/api/auth/v1/me/identities", func(re *core.RequestEvent) error {
+	e.Router.GET("/api/auth/v1/identities", func(re *core.RequestEvent) error {
 		identities := []Identity{}
 		err := re.App.DB().NewQuery(`SELECT id,user_id,provider,namespace,subject_normalized,verified_at,disabled_at FROM _auth_identities WHERE user_id={:u}`).Bind(dbx.Params{"u": re.Auth.Id}).All(&identities)
 		if err != nil {
@@ -127,14 +114,14 @@ func (s *Service) bind(e *core.ServeEvent) {
 		}
 		return re.JSON(200, identities)
 	}).Bind(s.Middleware(true))
-	e.Router.GET("/api/auth/v1/me/devices", func(re *core.RequestEvent) error {
+	e.Router.GET("/api/auth/v1/devices", func(re *core.RequestEvent) error {
 		devices, err := loadDevices(re.App, re.Auth.Id)
 		if err != nil {
 			return err
 		}
 		return re.JSON(200, devices)
 	}).Bind(s.Middleware(true))
-	e.Router.GET("/api/auth/v1/me/sessions", func(re *core.RequestEvent) error {
+	e.Router.GET("/api/auth/v1/sessions", func(re *core.RequestEvent) error {
 		result := []Session{}
 		err := re.App.DB().NewQuery(`SELECT id,user_id,keyid,device_id,created_at,last_seen_at,refreshed_at,revoked_at FROM _auth_sessions WHERE user_id={:u} ORDER BY created_at DESC LIMIT 100`).Bind(dbx.Params{"u": re.Auth.Id}).All(&result)
 		if err != nil {
@@ -142,18 +129,17 @@ func (s *Service) bind(e *core.ServeEvent) {
 		}
 		return re.JSON(200, result)
 	}).Bind(s.Middleware(true))
-	e.Router.POST("/api/auth/v1/me/challenges", s.sendCode).Bind(s.Middleware(false))
-	e.Router.POST("/api/auth/v1/me/reverify", s.reverify).Bind(s.Middleware(false))
-	e.Router.POST("/api/auth/v1/me/bind", s.bindIdentity).Bind(s.Middleware(true))
-	e.Router.POST("/api/auth/v1/me/unbind", s.unbindIdentity).Bind(s.Middleware(true))
-	e.Router.POST("/api/auth/v1/me/password", s.changePassword).Bind(s.Middleware(true))
-	e.Router.POST("/api/auth/v1/me/sessions/revoke", s.revokeDevice).Bind(s.Middleware(true))
-	e.Router.POST("/api/auth/v1/me/devices/revoke", s.revokeAllDeviceSessions).Bind(s.Middleware(true))
-	e.Router.POST("/api/auth/v1/oauth/prepare", s.prepareOAuth)
+	e.Router.POST("/api/auth/v1/reauthenticate", s.reverify).Bind(s.Middleware(false))
+	e.Router.POST("/api/auth/v1/identities", s.bindIdentity).Bind(s.Middleware(true))
+	e.Router.DELETE("/api/auth/v1/identities/{id}", s.unbindIdentity).Bind(s.Middleware(true))
+	e.Router.POST("/api/auth/v1/user/password", s.changePassword).Bind(s.Middleware(true))
+	e.Router.DELETE("/api/auth/v1/sessions/{id}", s.revokeDevice).Bind(s.Middleware(true))
+	e.Router.DELETE("/api/auth/v1/devices/{id}", s.revokeAllDeviceSessions).Bind(s.Middleware(true))
+	e.Router.POST("/api/auth/v1/oauth/authorize", s.prepareOAuth)
 	e.Router.POST(AppleBrowserCallbackPath(s.Mode), s.appleBrowserCallback)
-	e.Router.POST("/api/auth/v1/oauth/complete", s.completeOAuth)
-	e.Router.POST("/api/auth/v1/me/oauth/prepare", s.prepareOAuth).Bind(s.Middleware(false))
-	e.Router.POST("/api/auth/v1/me/oauth/complete", s.completeOAuth).Bind(s.Middleware(true))
+	e.Router.POST("/api/auth/v1/oauth/exchange", s.completeOAuth)
+	e.Router.POST("/api/auth/v1/identities/oauth/authorize", s.prepareOAuth).Bind(s.Middleware(false))
+	e.Router.POST("/api/auth/v1/identities/oauth/exchange", s.completeOAuth).Bind(s.Middleware(true))
 	s.bindAdmin(e)
 }
 func (s *Service) sendCode(re *core.RequestEvent) error {
@@ -190,6 +176,9 @@ func (s *Service) sendCode(re *core.RequestEvent) error {
 	isAdminTest := re.HasSuperuserAuth() && re.Request.URL.Path == "/api/auth/v1/admin/test-delivery"
 	if !isAdminTest && (err != nil || !provider.Enabled || !provider.Ready) {
 		return fail(re, 400, "METHOD_UNAVAILABLE", "登录方式未启用或未配置")
+	}
+	if !isAdminTest && req.Purpose == "register" && !p.Registration {
+		return fail(re, 403, "REGISTRATION_DISABLED", "暂未开放注册")
 	}
 	if !isAdminTest && req.Purpose == "login" && !provider.Bool("code") {
 		return fail(re, 400, "METHOD_DISABLED", "验证码登录已关闭")
@@ -240,14 +229,15 @@ func (s *Service) sendCode(re *core.RequestEvent) error {
 	}
 	re.App.Logger().Info("验证码已提交发送", "channel", req.Channel, "transport", transport, "elapsed_ms", time.Since(started).Milliseconds())
 	s.audit(re.App, "code.delivery", "accepted", "system", "", mask(target))
-	return re.JSON(200, map[string]any{"challenge_id": proof.ID, "expires_at": proof.ExpiresAt.Unix(), "retry_after": p.Resend, "locale": req.Locale})
+	return re.JSON(200, map[string]any{"challenge_id": proof.ID, "expires_at": proof.ExpiresAt.Unix(), "retry_after": p.Resend, "masked_destination": mask(target), "locale": req.Locale})
 }
 func (s *Service) verifyCode(re *core.RequestEvent) error {
 	var req verifyRequest
 	if read(re, &req) != nil {
 		return fail(re, 400, "INVALID_INPUT", "验证请求无效")
 	}
-	if req.Purpose != "login" && req.Purpose != "register" {
+	register := re.Request.URL.Path == "/api/auth/v1/signup"
+	if (register && req.Purpose != "register") || (!register && (req.Purpose != "login" || req.Password != "" || req.Name != "")) {
 		return fail(re, 400, "INVALID_INPUT", "验证用途无效")
 	}
 	if !s.limit(re.RemoteIP(), "verify", 60, time.Minute) {
@@ -272,19 +262,25 @@ func (s *Service) verifyCode(re *core.RequestEvent) error {
 	err = s.consumeProof(re.App, req.ChallengeID, req.Purpose, req.Channel, target, req.Code, p.CodeAttempts, func(tx core.App) error {
 		provider, err := s.provider(tx, req.Channel)
 		if err != nil || !provider.Enabled || !provider.Ready {
-			return errors.New("认证方式不可用")
+			return errMethodDisabled
 		}
 		if req.Purpose == "login" && !provider.Bool("code") {
-			return errors.New("验证码登录已关闭")
+			return errMethodDisabled
 		}
-		existing, lookupErr := findIdentity(tx, req.Channel, target)
-		if req.Purpose == "register" && lookupErr == nil {
-			return errors.New("身份已注册，请登录")
+		_, lookupErr := findIdentity(tx, req.Channel, target)
+		if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
+			return lookupErr
 		}
-		if encoded != "" && lookupErr == nil {
-			return errors.New("已有账号请通过修改密码设置密码")
+		if register {
+			if !p.Registration {
+				return errRegistrationDisabled
+			}
+			if lookupErr == nil {
+				return errAlreadyRegistered
+			}
+		} else if errors.Is(lookupErr, sql.ErrNoRows) {
+			return errAccountMissing
 		}
-		_ = existing
 		u, i, err := s.accountForVerifiedIdentity(tx, req.Channel, req.Channel, target, req.Name)
 		if err != nil {
 			return err
@@ -298,7 +294,7 @@ func (s *Service) verifyCode(re *core.RequestEvent) error {
 		return err
 	})
 	if err != nil {
-		return fail(re, 400, "VERIFICATION_FAILED", "验证码无效、已使用或当前操作不允许")
+		return otpFailure(re, err)
 	}
 	s.audit(re.App, "login.code", "ok", "user", result.Record.ID, mask(target))
 	return re.JSON(200, result)

@@ -234,6 +234,9 @@ func (s *Service) completeOAuth(re *core.RequestEvent) error {
 			issue = s.issue
 		}
 		out, err = issue(tx, u, i.ID, req.DeviceInfo, re.RemoteIP(), re.Request.UserAgent())
+		if c.Purpose == "bind" {
+			out.LinkedIdentity = &i
+		}
 		return err
 	})
 	if err != nil {

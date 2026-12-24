@@ -54,7 +54,7 @@ func TestRequestLanguageDeterminesActualMail(t *testing.T) {
 	}
 	for index, tc := range cases {
 		body, _ := json.Marshal(map[string]string{"channel": "email", "purpose": "register", "target": string(rune('a'+index)) + "@example.test", "locale": tc.locale, "region": tc.region})
-		req := httptest.NewRequest("POST", "https://sync.example/api/auth/v1/challenges", strings.NewReader(string(body)))
+		req := httptest.NewRequest("POST", "https://sync.example/api/auth/v1/otp/send", strings.NewReader(string(body)))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept-Language", tc.header)
 		out := httptest.NewRecorder()

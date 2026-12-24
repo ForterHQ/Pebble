@@ -57,7 +57,7 @@ func (s *Service) reverify(re *core.RequestEvent) error {
 		}
 		err = s.consumeProof(re.App, req.Challenge, "reverify", req.Channel, target, req.Code, p.CodeAttempts, func(core.App) error { return nil })
 		if err != nil {
-			return fail(re, 400, "VERIFICATION_FAILED", "验证码无效")
+			return otpFailure(re, err)
 		}
 	}
 	return re.JSON(200, map[string]int64{"valid_until": time.Now().Unix() + 300})
@@ -68,6 +68,9 @@ func (s *Service) bindIdentity(re *core.RequestEvent) error {
 		return fail(re, 400, "INVALID_INPUT", "绑定请求无效")
 	}
 	row := re.Get("authSession").(Session)
+	if re.Auth.GetString("account_type") != "anonymous" && req.Password != "" {
+		return fail(re, 400, "INVALID_INPUT", "绑定身份时不能修改密码")
+	}
 	if re.Auth.GetString("account_type") != "anonymous" && !s.recent(re.App, row) {
 		return fail(re, 403, "REVERIFY_REQUIRED", "请先验证当前账号")
 	}
@@ -97,6 +100,9 @@ func (s *Service) bindIdentity(re *core.RequestEvent) error {
 		}
 		// For now replacing a bound contact requires explicit unlink after proving
 		// another available login method. Never silently transfers another identity.
+		if _, lookup := findIdentity(tx, req.Channel, target); lookup == nil {
+			return errAlreadyLinked
+		}
 		i, err := addIdentity(tx, re.Auth.Id, req.Channel, req.Channel, target)
 		if err != nil {
 			return err
@@ -104,6 +110,9 @@ func (s *Service) bindIdentity(re *core.RequestEvent) error {
 		u, err := tx.FindRecordById("users", re.Auth.Id)
 		if err != nil {
 			return err
+		}
+		if encoded != "" && u.GetString("account_type") != "anonymous" {
+			return errors.New("绑定身份时不能修改密码")
 		}
 		if err = s.promoteUser(tx, u); err != nil {
 			return err
@@ -117,10 +126,11 @@ func (s *Service) bindIdentity(re *core.RequestEvent) error {
 			return err
 		}
 		out, err = s.issueForDevice(tx, u, i.ID, row.DeviceID)
+		out.LinkedIdentity = &i
 		return err
 	})
 	if err != nil {
-		return fail(re, 400, "BIND_FAILED", "验证码无效或该身份已绑定")
+		return otpFailure(re, err)
 	}
 	s.notifySecurity(re.App, re.Auth.Id)
 	return re.JSON(200, out)
@@ -162,7 +172,7 @@ func (s *Service) resetPassword(re *core.RequestEvent) error {
 		return s.revoke(tx, user, "")
 	})
 	if err != nil {
-		return fail(re, 400, "VERIFICATION_FAILED", "重置失败，请检查验证码及账号")
+		return otpFailure(re, err)
 	}
 	s.notifySecurity(re.App, user)
 	return re.JSON(200, map[string]bool{"ok": true})
@@ -201,12 +211,7 @@ func (s *Service) changePassword(re *core.RequestEvent) error {
 	return re.JSON(200, out)
 }
 func (s *Service) unbindIdentity(re *core.RequestEvent) error {
-	var req struct {
-		ID string `json:"identity_id"`
-	}
-	if read(re, &req) != nil {
-		return fail(re, 400, "INVALID_INPUT", "解绑请求无效")
-	}
+	id := re.Request.PathValue("id")
 	row := re.Get("authSession").(Session)
 	if !s.recent(re.App, row) {
 		return fail(re, 403, "REVERIFY_REQUIRED", "请先重新验证")
@@ -219,7 +224,7 @@ func (s *Service) unbindIdentity(re *core.RequestEvent) error {
 		var selected *Identity
 		available := false
 		for _, i := range identities {
-			if i.ID == req.ID {
+			if i.ID == id {
 				copy := i
 				selected = &copy
 				continue
@@ -238,7 +243,7 @@ func (s *Service) unbindIdentity(re *core.RequestEvent) error {
 		if err := s.revokeExternal(tx, *selected); err != nil {
 			return err
 		}
-		if _, err := tx.DB().NewQuery(`DELETE FROM _auth_identities WHERE id={:id} AND user_id={:u}`).Bind(dbx.Params{"id": req.ID, "u": re.Auth.Id}).Execute(); err != nil {
+		if _, err := tx.DB().NewQuery(`DELETE FROM _auth_identities WHERE id={:id} AND user_id={:u}`).Bind(dbx.Params{"id": id, "u": re.Auth.Id}).Execute(); err != nil {
 			return err
 		}
 		return s.revoke(tx, re.Auth.Id, "")
@@ -255,13 +260,8 @@ func hasPassword(app core.App, user string) bool {
 	return err == nil && n == 1
 }
 func (s *Service) revokeAllDeviceSessions(re *core.RequestEvent) error {
-	var req struct {
-		DeviceID string `json:"device_id"`
-	}
-	if read(re, &req) != nil || req.DeviceID == "" {
-		return fail(re, 400, "INVALID_INPUT", "设备信息无效")
-	}
-	_, err := re.App.DB().NewQuery(`UPDATE _auth_sessions SET revoked_at={:now} WHERE device_id={:device} AND user_id={:user} AND revoked_at IS NULL`).Bind(dbx.Params{"now": time.Now().Unix(), "device": req.DeviceID, "user": re.Auth.Id}).Execute()
+	id := re.Request.PathValue("id")
+	_, err := re.App.DB().NewQuery(`UPDATE _auth_sessions SET revoked_at={:now} WHERE device_id={:device} AND user_id={:user} AND revoked_at IS NULL`).Bind(dbx.Params{"now": time.Now().Unix(), "device": id, "user": re.Auth.Id}).Execute()
 	if err != nil {
 		return err
 	}
@@ -269,13 +269,8 @@ func (s *Service) revokeAllDeviceSessions(re *core.RequestEvent) error {
 }
 
 func (s *Service) revokeDevice(re *core.RequestEvent) error {
-	var req struct {
-		ID string `json:"session_id"`
-	}
-	if read(re, &req) != nil {
-		return fail(re, 400, "INVALID_INPUT", "会话请求无效")
-	}
-	_, err := re.App.DB().NewQuery(`UPDATE _auth_sessions SET revoked_at={:now} WHERE id={:id} AND user_id={:u}`).Bind(dbx.Params{"now": time.Now().Unix(), "id": req.ID, "u": re.Auth.Id}).Execute()
+	id := re.Request.PathValue("id")
+	_, err := re.App.DB().NewQuery(`UPDATE _auth_sessions SET revoked_at={:now} WHERE id={:id} AND user_id={:u}`).Bind(dbx.Params{"now": time.Now().Unix(), "id": id, "u": re.Auth.Id}).Execute()
 	if err != nil {
 		return err
 	}

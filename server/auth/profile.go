@@ -18,11 +18,12 @@ const maxAvatarSide = 768
 
 func (s *Service) updateProfile(re *core.RequestEvent) error {
 	var req struct {
-		Name       *string        `json:"name"`
-		AvatarJPEG []byte         `json:"avatar_jpeg"`
-		Extra      map[string]any `json:"extra"`
+		RemoveAvatar bool           `json:"remove_avatar"`
+		Name         *string        `json:"name"`
+		AvatarJPEG   []byte         `json:"avatar_jpeg"`
+		Extra        map[string]any `json:"extra"`
 	}
-	if readJSON(re, &req, 2<<20) != nil || (req.Name == nil && req.AvatarJPEG == nil && len(req.Extra) == 0) {
+	if readJSON(re, &req, 2<<20) != nil || (req.RemoveAvatar && req.AvatarJPEG != nil) || (!req.RemoveAvatar && req.Name == nil && req.AvatarJPEG == nil && len(req.Extra) == 0) {
 		return fail(re, 400, "INVALID_INPUT", "个人资料格式无效")
 	}
 	if req.Extra != nil {
@@ -45,6 +46,9 @@ func (s *Service) updateProfile(re *core.RequestEvent) error {
 	if err := setUserExtra(record, req.Extra); err != nil {
 		return fail(re, 400, "INVALID_INPUT", err.Error())
 	}
+	if req.RemoveAvatar {
+		record.Set("avatar", "")
+	}
 	if req.AvatarJPEG != nil {
 		file, err := profileAvatar(req.AvatarJPEG)
 		if err != nil {
@@ -55,7 +59,7 @@ func (s *Service) updateProfile(re *core.RequestEvent) error {
 	if err := re.App.Save(record); err != nil {
 		return fail(re, 400, "SAVE_FAILED", "个人资料保存失败，请检查扩展字段的格式")
 	}
-	return re.JSON(200, UserFromRecord(record))
+	return re.JSON(200, s.userView(re.App, re.Get("authSession").(Session), record))
 }
 
 func profileAvatar(data []byte) (*filesystem.File, error) {

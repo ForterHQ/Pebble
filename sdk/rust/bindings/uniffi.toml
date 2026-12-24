@@ -1,0 +1,7 @@
+[bindings.swift]
+module_name = "PebbleBindings"
+ffi_module_name = "PebbleCore"
+
+[bindings.kotlin]
+package_name = "com.pebble.sdk.rust"
+cdylib_name = "pebble_core_bridge"

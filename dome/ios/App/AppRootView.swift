@@ -10,7 +10,7 @@ struct AppRootView: View {
                 ProgressView("正在恢复登录")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let user = model.user {
-                SignedInView().id(user.principal)
+                SignedInView().id(ObjectIdentifier(user))
             } else {
                 NavigationStack { AuthenticationView() }
                 #if DEBUG
@@ -19,7 +19,7 @@ struct AppRootView: View {
             }
         }
         .task { await model.restore() }
-        .task(id: model.user?.principal) {
+        .task(id: model.user.map(ObjectIdentifier.init)) {
             if !model.restoring, model.user == nil { await DayNotifications.clear() }
         }
         .onChange(of: scenePhase) { _, phase in

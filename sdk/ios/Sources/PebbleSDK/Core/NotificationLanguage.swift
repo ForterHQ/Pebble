@@ -1,11 +1,11 @@
 import Foundation
 
-/// Read for each request so changes to the app's language/region take effect.
-/// Apps with an in-app language picker can supply this context to AuthClient.
+/// 用于验证码与认证通知的语言和区域。支持应用内的语言设置。
 public struct NotificationLanguage: Sendable {
     public let languages: [String]
     public let region: String
 
+    /// 使用应用的语言优先顺序和地区标识创建通知设置。
     public init(languages: [String], region: String) {
         self.languages = languages
         self.region = region

@@ -6,11 +6,11 @@
 
 Pebble 是一个可自托管的开源 Go 后端。一个 `pebble` 可执行文件内置 Turso 数据库、双向同步、用户认证、JavaScript 云方法和中文管理后台。一条命令即可启动，无需单独部署数据库服务或后台前端。
 
-用 Swift、Kotlin 或 Flutter SDK 接入应用。用户断网时仍可读写本地 SQLite，重新联网后，SDK 会上传待同步的写入，并下载用户有权访问的变更。
+用 Swift、Kotlin 或 ArkTS SDK 接入应用。用户断网时仍可读写本地 SQLite，重新联网后，SDK 会上传待同步的写入，并下载用户有权访问的变更。
 
 ## 功能
 
-- **双向数据同步**。移动端使用 SQLite 保存应用数据和待上传事务。服务端用 Turso 记录变更，通过 NDJSON 同步流发送数据和检查点。iOS 和 Android 共用 Go 同步引擎。
+- **双向数据同步**。移动端使用 SQLite 保存应用数据和待上传事务。服务端用 Turso 记录变更，通过 NDJSON 同步流发送数据和检查点。iOS、Android 和鸿蒙共用 Rust 同步引擎。
 - **集合与权限**。在管理后台定义数据结构和 CRUD 权限，并用 Pebble Sync Streams 控制同步行的范围与字段投影。设备可按业务参数订阅数据流。
 - **认证与会话**。支持邮箱密码、邮箱验证码和 Apple 登录。SDK 负责会话恢复与刷新，前台连接可通过 SSE 接收账号事件。
 - **开发与生产环境**。同一个实例提供独立的 Development 和 Production 环境，共享管理员域。可在开发环境验证集合结构，再部署到生产环境。
@@ -42,22 +42,22 @@ make build
 
 ## 运行移动端示例
 
-**iOS** 需要 macOS、Xcode 和 Swift 6.1+，示例面向 iOS 17+。在仓库根目录运行 `make build-sync-apple` 生成 XCFramework，再用 Xcode 打开 `dome/ios/SyncDemo.xcodeproj`。使用真机时，在 Xcode 中选择自己的签名团队。Swift SDK 通过 GRDB 查询、观察和写入本地 SQLite。详见 [Swift SDK 文档](sdk/ios/README.md)。
+**iOS** 需要 macOS、Xcode 和 Swift 6.1+，示例面向 iOS 17+。在仓库根目录运行 `make build-sync-apple` 生成 XCFramework，再用 Xcode 打开 `dome/ios/SyncDemo.xcodeproj`。使用真机时，在 Xcode 中选择自己的签名团队。详见 [Swift SDK 文档](sdk/ios/README.md)。
 
-**Android** 用 Android Studio 打开 `dome/android/`。构建需要 JDK 17、Go 1.26、Android SDK 36 和 NDK `28.2.13676358`，应用最低支持 API 26。Debug 示例在模拟器中默认连接 `http://10.0.2.2:8090`。详见 [Android SDK 文档](sdk/android/README.md)。
+**Android** 用 Android Studio 打开 `dome/android/`。构建需要 JDK 17、Rust 工具链、Android SDK 36 和 NDK `28.2.13676358`，应用最低支持 API 26。Debug 示例在模拟器中默认连接 `http://10.0.2.2:8090`。详见 [Android SDK 文档](sdk/android/README.md)。
 
-**Flutter** 从 `dome/flutter/` 启动待办示例。SDK 直接访问 Pebble HTTP API，通过 Dart Stream 观察 SQLite 提交后的查询结果。详见 [Flutter SDK 接入文档](sdk/flutter/README.md)和 [示例配置](dome/flutter/README.md)。
+**鸿蒙** 用 DevEco Studio 打开 `dome/harmony/`。先按 [Rust SDK 构建指南](sdk/rust/README.md)生成 ARM64 原生库，再构建 HAR 和 HAP。
 
-待办示例依赖 `todos` 和 `tags` 集合及相应的同步流。按 SDK 文档配置字段和流后，三个示例可连接同一个 Development 环境。
+按 [示例数据与同步配置](dome/development/README.md)配置 Development。iOS、Android 提供完整的 WithDay 示例，鸿蒙使用同一环境的 `todos` 集合。
 
 ## 仓库结构
 
 | 目录 | 内容 |
 | --- | --- |
 | [`server/cmd/pebble`](server/cmd/pebble) | Go 服务入口，路由到独立环境与公共管理员域。 |
-| [`server/sync`](server/sync) | 同步服务、协议、规则和移动端共用的同步引擎。 |
+| [`server/sync`](server/sync) | 同步服务、协议和规则编译器。 |
 | [`server/pebble`](server/pebble) | 服务端应用核心与内置管理后台。 |
-| [`sdk/`](sdk) · [`dome/`](dome) | Swift、Kotlin、Flutter SDK 和对应的示例应用。Flutter 微信授权提供独立适配器。 |
+| [`sdk/`](sdk) · [`dome/`](dome) | Rust SDK、Swift/Kotlin/ArkTS 接入层和示例应用。 |
 | [`business/`](business) | JavaScript 云方法示例、类型定义和 Go 扩展接入说明。 |
 
 ## 文档与验证
@@ -69,8 +69,6 @@ make build
 make test        # Go 测试
 make test-swift  # 构建 XCFramework 并运行 Swift 测试，需要 Xcode
 make test-e2e    # 用临时数据目录验证 Swift、HTTP、Turso 和本地 SQLite，需要 Xcode 与 Python 3
-make test-flutter
-make test-flutter-e2e
 ```
 
 ## 许可证

@@ -1,97 +1,65 @@
 package com.pebble.sdk
 
 import android.content.Context
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.decodeFromJsonElement
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
+import kotlinx.serialization.json.encodeToJsonElement
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 class Pebble(
     context: Context,
     url: String,
-    httpClient: OkHttpClient = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build(),
     persistSession: Boolean = true,
-    syncParameters: Map<String, JSONValue> = emptyMap(),
     includeDefaultStreams: Boolean = true,
+    subscriptions: List<DatabaseSubscription> = emptyList(),
     databaseDirectory: File? = null,
-    syncOnWrite: Boolean = true,
     environment: PebbleEnvironment = PebbleEnvironment.current,
-    notificationLanguage: () -> NotificationLanguage = {
-        val locales = context.applicationContext.resources.configuration.locales
-        NotificationLanguage(List(locales.size()) { locales[it].toLanguageTag() }, java.util.Locale.getDefault().country)
-    },
+    notificationLanguage: () -> NotificationLanguage = { NotificationLanguage.current() },
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val base = url.trim().toHttpUrl().also {
-        require(it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null) {
-            "请输入完整的 HTTP 或 HTTPS 服务地址，不含账号、查询参数或片段。"
-        }
-    }
-    val auth = AuthClient(context.applicationContext, base, environment, httpClient, scope, persistSession, notificationLanguage)
-    val database = DatabaseClient(base, context.applicationContext, auth, environment, scope, syncParameters,
-        includeDefaultStreams, databaseDirectory, syncOnWrite)
-    val realtime = RealtimeClient(database, auth)
+    private val app = context.applicationContext
+    private val endpoint = url.trim().trimEnd('/')
+    private val streams = JsonObject(mapOf(
+        "include_defaults" to JsonPrimitive(includeDefaultStreams),
+        "subscriptions" to wire.encodeToJsonElement(subscriptions),
+    )).toString().encodeToByteArray()
+    val auth = AuthClient(app, endpoint, environment, persistSession, notificationLanguage,
+        (databaseDirectory ?: File(app.noBackupFilesDir, "Pebble")).absolutePath, streams)
+    val database = DatabaseClient(auth)
+    val sync = SyncClient(auth, database)
     val functions = FunctionsClient(auth)
-    val storage = StorageClient(auth)
-    val users = UsersClient(auth, database)
+    val users = UsersClient(database)
 
-    suspend fun syncEnabled() = database.syncEnabled()
-    suspend fun setSyncEnabled(enabled: Boolean) = database.setSyncEnabled(enabled)
-    suspend fun subscribe(stream: String, parameters: Map<String, JSONValue>? = null, priority: Int? = null, ttl: Long? = null) =
-        database.subscribe(DatabaseSubscription(stream, parameters, priority, ttl))
-    suspend fun close() {
-        realtime.stop()
-        try { database.close() } finally { scope.cancel() }
+    suspend fun setForeground(active: Boolean) = auth.setForeground(active)
+
+    suspend fun close() = auth.close()
+}
+
+class SyncClient internal constructor(private val auth: AuthClient, private val database: DatabaseClient) {
+    suspend fun enabled() = database.syncEnabled()
+    suspend fun setEnabled(enabled: Boolean) = database.setSyncEnabled(enabled)
+    suspend fun synchronize() = database.synchronize()
+    fun observeStatus() = database.syncStatuses()
+    suspend fun listUploadFailures(limit: UInt = 1000u) = database.syncFailures(limit)
+
+    suspend fun setSubscriptions(subscriptions: List<DatabaseSubscription>, includeDefaults: Boolean = true) {
+        val streams = JsonObject(mapOf(
+            "include_defaults" to JsonPrimitive(includeDefaults),
+            "subscriptions" to wire.encodeToJsonElement(subscriptions),
+        )).toString().encodeToByteArray()
+        rust { auth.service().setSubscriptions(streams) }
     }
-
-    companion object { val environment get() = PebbleEnvironment.current }
 }
 
-class RealtimeClient internal constructor(private val database: DatabaseClient, private val auth: AuthClient) {
-    private val mutex = Mutex()
-    suspend fun start() = mutex.withLock { auth.startEvents(); database.start() }
-    suspend fun stop() = mutex.withLock { auth.stopEvents(); database.stop() }
-}
-
-@Serializable data class CloudMethod(val name: String, val description: String? = null, val auth: String, val module: String)
-@Serializable private data class CloudMethodList(val methods: List<CloudMethod>)
-@Serializable private data class CloudMethodResult(val result: JSONValue)
+typealias CloudMethod = com.pebble.sdk.rust.CloudMethod
 
 class FunctionsClient internal constructor(private val auth: AuthClient) {
-    suspend fun list(): List<CloudMethod> = cloudError {
-        wire.decodeFromString<CloudMethodList>(auth.send(auth.request("api/cloud/v1/methods")).decodeToString()).methods
-    }
+    suspend fun list(): List<CloudMethod> = rust { auth.service().listFunctions() }
 
-    suspend fun invoke(name: String, input: JSONValue = emptyObject): JSONValue = cloudError {
-        val request = auth.request("api/cloud/v1/call", JsonObject(mapOf("name" to JsonPrimitive(name), "input" to input)))
-        wire.decodeFromString<CloudMethodResult>(auth.send(request).decodeToString()).result
-    }
-
-    private inline fun <T> cloudError(block: () -> T): T = try { block() }
-    catch (error: AuthAPIError) {
-        val fields = runCatching { parseObject(error.responseBody).entriesArray("fields") }.getOrNull()
-            .orEmpty().mapNotNull { runCatching { wire.decodeFromJsonElement<APIFieldIssue>(it) }.getOrNull() }
-        throw PebbleException.Server(error.status, error.responseBody.encodeToByteArray(), error.code, fields, error.message)
-    }
-}
-
-class StorageClient internal constructor(private val auth: AuthClient) {
-    suspend fun uploadAvatar(jpeg: ByteArray, user: User) {
-        if (user !== auth.currentUser) throw PebbleException.AccountMismatch()
-        user.update(avatarJPEG = jpeg)
-    }
-    suspend fun downloadAvatar(user: User): ByteArray {
-        if (user !== auth.currentUser) throw PebbleException.AccountMismatch()
-        return user.downloadAvatar()
+    suspend fun invoke(name: String, input: JSONValue = emptyObject): JSONValue = try {
+        val result = rust { auth.service().invokeFunction(name, input.toString().encodeToByteArray()) }
+        wire.decodeFromString(result.decodeToString())
+    } catch (error: AuthAPIError) {
+        val fields = runCatching { wire.decodeFromString<List<APIFieldIssue>>(error.responseBody) }.getOrDefault(emptyList())
+        throw PebbleException.Server(error.status, ByteArray(0), error.code, fields, error.message)
     }
 }

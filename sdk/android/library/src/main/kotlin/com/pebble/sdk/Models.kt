@@ -5,7 +5,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -21,7 +20,6 @@ enum class PebbleEnvironment(val wireName: String) {
 }
 
 typealias JSONValue = JsonElement
-typealias DatabaseRow = Map<String, JSONValue>
 
 fun sqliteJSON(document: JSONValue): JSONValue = JsonPrimitive(canonicalJSON(document).toString())
 
@@ -78,9 +76,42 @@ data class NotificationLanguage(val languages: List<String>, val region: String)
     }
 }
 
+typealias DatabaseSQL = com.pebble.sdk.rust.SqlStatement
+typealias DatabaseValue = com.pebble.sdk.rust.SqlValue
+typealias DatabaseQueryResult = com.pebble.sdk.rust.SqlRowSet
+
+fun DatabaseSQL(sql: String) = DatabaseSQL(sql, emptyList())
+
 @Serializable
-data class DatabaseSQL(val sql: String, val args: List<JSONValue> = emptyList()) {
-    init { require(args.all { it is JsonPrimitive }) { "SQLite arguments must be scalar values" } }
+data class ReplicaColumn(
+    val name: String,
+    val type: ColumnType,
+    @SerialName("logical_type") val logicalType: String? = null,
+) {
+    @Serializable
+    enum class ColumnType {
+        @SerialName("text") Text,
+        @SerialName("integer") Integer,
+        @SerialName("real") Real,
+        @SerialName("json") Json,
+    }
+}
+
+@Serializable
+data class ReplicaTable(val name: String, val columns: List<ReplicaColumn>)
+
+@Serializable
+data class ReplicaSchema(val tables: List<ReplicaTable>)
+
+@Serializable
+data class ReplicaMutation(
+    val action: Action,
+    val collection: String,
+    @SerialName("row_id") val id: String? = null,
+    val values: Map<String, JSONValue>? = null,
+) {
+    @Serializable
+    enum class Action { PUT, PATCH, DELETE }
 }
 
 @Serializable
@@ -88,100 +119,21 @@ data class DatabaseSubscription(
     val stream: String,
     val parameters: Map<String, JSONValue>? = null,
     @SerialName("override_priority") val priority: Int? = null,
-    val ttl: Long? = null,
 )
 
-data class DatabaseMutation(
-    val collection: String,
-    val operation: String,
-    val id: String? = null,
-    val data: Map<String, JSONValue>? = null,
-    val requestID: String = java.util.UUID.randomUUID().toString(),
-)
-
-data class MutationResult(
-    val id: String,
-    val collection: String,
-    val operation: String,
-    val replayed: Boolean,
-    val payload: Map<String, JSONValue>? = null,
-)
-
-data class DatabaseRawTable(
-    val name: String,
-    val tableName: String? = null,
-    val syncedColumns: List<String>? = null,
-    val put: PendingStatement? = null,
-    val delete: PendingStatement? = null,
-    val clear: String? = null,
-) {
-    data class PendingStatement(val sql: String, val params: List<Parameter>) {
-        sealed interface Parameter {
-            data object Id : Parameter
-            data object Row : Parameter
-            data object Rest : Parameter
-            data class Column(val name: String) : Parameter
-        }
-
-        internal fun encode() = JsonObject(mapOf("sql" to JsonPrimitive(sql), "bindings" to JsonArray(params.map {
-            when (it) {
-                Parameter.Id -> JsonObject(mapOf("source" to JsonPrimitive("id")))
-                Parameter.Row -> JsonObject(mapOf("source" to JsonPrimitive("record")))
-                Parameter.Rest -> JsonObject(mapOf("source" to JsonPrimitive("remaining")))
-                is Parameter.Column -> JsonObject(mapOf("source" to JsonPrimitive("field"), "field" to JsonPrimitive(it.name)))
-            }
-        })))
-    }
-
-    internal fun encode() = JsonObject(buildMap {
-        put("name", JsonPrimitive(name))
-        tableName?.let { put("table_name", JsonPrimitive(it)) }
-        syncedColumns?.let { put("synced_columns", JsonArray(it.map(::JsonPrimitive))) }
-        this@DatabaseRawTable.put?.let { put("put", it.encode()) }
-        delete?.let { put("delete", it.encode()) }
-        clear?.let { put("clear", JsonPrimitive(it)) }
-    })
-}
-
-data class DatabaseSyncSummary(val upserts: Int, val deletes: Int)
 sealed interface DatabaseEvent {
-    data class TablesChanged(val tables: Set<String>) : DatabaseEvent
-    data class ConnectionRetrying(val retrying: Boolean) : DatabaseEvent
-    data class Applied(val summary: DatabaseSyncSummary) : DatabaseEvent
     data class Failed(val message: String) : DatabaseEvent
 }
 
-@Serializable
 data class DatabaseSyncError(val status: Int, val message: String, val retryable: Boolean)
-@Serializable
-data class DatabaseSyncPriority(val priority: Int, @SerialName("published_at") val publishedAt: Long)
-@Serializable
-data class DatabaseSyncStreamStatus(
-    val name: String,
-    val parameters: Map<String, JSONValue>? = null,
-    val priority: Int? = null,
-    val active: Boolean,
-    @SerialName("automatic") val isDefault: Boolean,
-    @SerialName("requested") val hasExplicitSubscription: Boolean,
-    @SerialName("deadline_at") val expiresAt: Long? = null,
-    @SerialName("last_publication_at") val lastSyncedAt: Long? = null,
-)
-@Serializable
-data class DatabaseSyncDownloadProgress(val buckets: Map<String, PriorityProgress>) {
-    @Serializable data class PriorityProgress(val priority: Int, @SerialName("since_last") val downloaded: Long, @SerialName("target_count") val total: Long)
-}
 
 data class DatabaseSyncStatus(
     val syncEnabled: Boolean = false,
     val connected: Boolean = false,
     val connecting: Boolean = false,
     val retrying: Boolean = false,
-    val uploading: Boolean = false,
     val queuedTransactions: Long = 0,
     val failedTransactions: Long = 0,
     val uploadError: DatabaseSyncError? = null,
     val downloadError: DatabaseSyncError? = null,
-    val downloadProgress: DatabaseSyncDownloadProgress? = null,
-    val priorities: List<DatabaseSyncPriority> = emptyList(),
-    val streams: List<DatabaseSyncStreamStatus> = emptyList(),
 )

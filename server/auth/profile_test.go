@@ -30,26 +30,26 @@ func TestSignedProfileSaveAndAvatarIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := map[string]any{"name": "新昵称", "avatar_jpeg": picture.Bytes(), "extra": map[string]any{"department": "设计"}}
-	if w := call(t, h, "/api/auth/v1/me/profile", payload, nil); w.Code != http.StatusUnauthorized {
+	if w := call(t, h, "/api/auth/v1/user", payload, nil); w.Code != http.StatusUnauthorized {
 		t.Fatalf("unsigned profile save: %d", w.Code)
 	}
-	if w := call(t, h, "/api/auth/v1/me/profile", payload, &owner); w.Code != http.StatusOK {
+	if w := call(t, h, "/api/auth/v1/user", payload, &owner); w.Code != http.StatusOK {
 		t.Fatalf("profile save: %d %s", w.Code, w.Body)
 	}
 	invalid := map[string]any{"name": "不能保存", "avatar_jpeg": []byte("not a jpeg")}
-	if w := call(t, h, "/api/auth/v1/me/profile", invalid, &owner); w.Code != http.StatusBadRequest {
+	if w := call(t, h, "/api/auth/v1/user", invalid, &owner); w.Code != http.StatusBadRequest {
 		t.Fatalf("invalid image: %d %s", w.Code, w.Body)
 	}
-	w := call(t, h, "/api/auth/v1/me", nil, &owner)
+	w := call(t, h, "/api/auth/v1/user", nil, &owner)
 	var saved User
 	if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil || saved.Name != "新昵称" || saved.Avatar == "" || saved.Extra["department"] != "设计" {
 		t.Fatalf("saved profile: %d %s (%v)", w.Code, w.Body, err)
 	}
-	w = call(t, h, "/api/auth/v1/me/avatar", nil, &owner)
+	w = call(t, h, "/api/auth/v1/user/avatar", nil, &owner)
 	if _, err := jpeg.Decode(w.Body); err != nil || w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("avatar download: %d (%v)", w.Code, err)
 	}
-	if w := call(t, h, "/api/auth/v1/me/avatar", nil, &other); w.Code != http.StatusNotFound {
+	if w := call(t, h, "/api/auth/v1/user/avatar", nil, &other); w.Code != http.StatusNotFound {
 		t.Fatalf("other account received avatar: %d", w.Code)
 	}
 

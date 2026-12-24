@@ -3,6 +3,8 @@
 
 /dev_data/
 /sdk/ios/.build/
+/sdk/ios/Frameworks/PebbleCore.xcframework/
+/sdk/ios/Sources/PebbleBindings/Generated/
 /sdk/android/.gradle/
 /sdk/android/.kotlin/
 /sdk/android/build/
@@ -15,3 +17,10 @@
 /auth_prod_data/
 /_db/
 /server/cmd/pebble/__debug_bin*
+
+/sdk/rust/target/
+/sdk/harmony/har/libs/
+/sdk/harmony/har/build/
+/sdk/harmony/har/oh_modules/
+/sdk/harmony/har/.hvigor/
+/sdk/harmony/har/BuildProfile.ets

@@ -188,7 +188,6 @@ private struct CountdownEditor: View {
         saving = true; defer { saving = false }
         do {
             try await store.saveCountdown(id: item?.id, title: title, note: note, targetDate: CivilDay.format(date), category: category, color: color, calendarType: calendarType, repeatRule: repeatRule, reminder: reminder, groupID: store.groupID, writeDefaultReminder: canSetDefault)
-            if !canSetDefault, let item { try await store.setReminder(kind: "countdown", id: item.id, rule: reminder) }
             dismiss()
         } catch { self.error = error.localizedDescription }
     }

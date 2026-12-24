@@ -1,5 +1,7 @@
 package com.pebble.demo
 
+import com.pebble.sdk.rust.demoInviteCode
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Bitmap
@@ -56,7 +58,7 @@ internal fun rememberInviteScanner(onUser: (String) -> Unit, onError: (String) -
 internal fun PersonalInviteCode(uid: String, dismiss: () -> Unit) {
     val context = LocalContext.current
     val code = remember(uid) {
-        val cells = QRCodeWriter().encode(InviteCodePrefix + uid, BarcodeFormat.QR_CODE, 480, 480)
+        val cells = QRCodeWriter().encode(demoInviteCode(uid), BarcodeFormat.QR_CODE, 480, 480)
         val pixels = IntArray(cells.width * cells.height) { if (cells[it % cells.width, it / cells.width]) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
         Bitmap.createBitmap(pixels, cells.width, cells.height, Bitmap.Config.ARGB_8888).asImageBitmap()
     }

@@ -9,10 +9,10 @@
 /* Begin PBXBuildFile section */
 		A0000000000000000000000D /* SyncDemoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000007 /* SyncDemoApp.swift */; };
 		A0000000000000000000000E /* PebbleSDK in Frameworks */ = {isa = PBXBuildFile; productRef = A0000000000000000000000C /* PebbleSDK */; };
-		C00000000000000000000001 = {isa = PBXBuildFile; fileRef = B00000000000000000000001; };
-		C00000000000000000000002 = {isa = PBXBuildFile; fileRef = B00000000000000000000002; };
-		C00000000000000000000003 = {isa = PBXBuildFile; fileRef = B00000000000000000000003; };
-		C00000000000000000000004 = {isa = PBXBuildFile; fileRef = B00000000000000000000004; };
+		C00000000000000000000001 /* SessionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000001 /* SessionModel.swift */; };
+		C00000000000000000000002 /* AppleSignInPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000002 /* AppleSignInPresenter.swift */; };
+		C00000000000000000000003 /* ConfigurationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000003 /* ConfigurationView.swift */; };
+		C00000000000000000000004 /* AuthenticationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000004 /* AuthenticationView.swift */; };
 		C00000000000000000000005 /* AppRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000005 /* AppRootView.swift */; };
 		C00000000000000000000006 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000006 /* HomeView.swift */; };
 		C00000000000000000000007 /* EmailVerificationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000007 /* EmailVerificationView.swift */; };
@@ -21,7 +21,6 @@
 		C00000000000000000000010 /* AccountSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000010 /* AccountSettingsView.swift */; };
 		C00000000000000000000011 /* ProfileEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000011 /* ProfileEditorView.swift */; };
 		C00000000000000000000021 /* Todo.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000021 /* Todo.swift */; };
-		C00000000000000000000022 /* TodoSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000022 /* TodoSchema.swift */; };
 		C00000000000000000000023 /* TodoRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000023 /* TodoRepository.swift */; };
 		C00000000000000000000024 /* TodoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000024 /* TodoStore.swift */; };
 		C00000000000000000000025 /* TaskCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000025 /* TaskCard.swift */; };
@@ -31,39 +30,37 @@
 		C00000000000000000000029 /* Palette.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000029 /* Palette.swift */; };
 		C0000000000000000000002A /* TagPill.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000002A /* TagPill.swift */; };
 		C0000000000000000000002B /* Tag.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000002B /* Tag.swift */; };
-		A00000000000000000000042 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000041 /* GRDB */; };
-		C0000000000000000000002C /* CountdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000002C /* CountdownView.swift */; };
-		C0000000000000000000002D = {isa = PBXBuildFile; fileRef = B0000000000000000000002D; };
-		C0000000000000000000002E = {isa = PBXBuildFile; fileRef = B0000000000000000000002E; };
-		C0000000000000000000002F = {isa = PBXBuildFile; fileRef = B0000000000000000000002F; };
-		C00000000000000000000030 = {isa = PBXBuildFile; fileRef = B00000000000000000000030; };
-		C00000000000000000000031 = {isa = PBXBuildFile; fileRef = B00000000000000000000031; };
-		C00000000000000000000032 = {isa = PBXBuildFile; fileRef = B00000000000000000000032; };
-		C00000000000000000000033 = {isa = PBXBuildFile; fileRef = B00000000000000000000033; };
+		C0000000000000000000002C /* Countdown/CountdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000002C /* Countdown/CountdownView.swift */; };
+		C0000000000000000000002D /* Business/Models/DayPlanning.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000002D /* Business/Models/DayPlanning.swift */; };
+		C0000000000000000000002E /* Business/Models/Countdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000002E /* Business/Models/Countdown.swift */; };
+		C0000000000000000000002F /* Business/Models/Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000002F /* Business/Models/Workspace.swift */; };
+		C00000000000000000000030 /* Features/Groups/WorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000030 /* Features/Groups/WorkspaceView.swift */; };
+		C00000000000000000000031 /* Business/Notifications/DayNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000031 /* Business/Notifications/DayNotifications.swift */; };
+		C00000000000000000000032 /* Business/Membership/DayMembership.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000032 /* Business/Membership/DayMembership.swift */; };
+		C00000000000000000000033 /* Features/Groups/GroupInvitations.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000033 /* Features/Groups/GroupInvitations.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		A00000000000000000000007 /* SyncDemoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncDemoApp.swift; sourceTree = "<group>"; };
 		A00000000000000000000008 /* SyncDemo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = SyncDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		B00000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SessionModel.swift"; sourceTree = "<group>"; };
-		B00000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppleSignInPresenter.swift"; sourceTree = "<group>"; };
-		B00000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConfigurationView.swift"; sourceTree = "<group>"; };
-		B00000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AuthenticationView.swift"; sourceTree = "<group>"; };
-		B00000000000000000000005 /* AppRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppRootView.swift"; sourceTree = "<group>"; };
-		B00000000000000000000006 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeView.swift"; sourceTree = "<group>"; };
-		B00000000000000000000007 /* EmailVerificationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EmailVerificationView.swift"; sourceTree = "<group>"; };
-		B00000000000000000000008 /* AuthenticationFields.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AuthenticationFields.swift"; sourceTree = "<group>"; };
-		B00000000000000000000009 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "App.xcconfig"; sourceTree = "<group>"; };
-		B0000000000000000000000A /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Debug.xcconfig"; sourceTree = "<group>"; };
-		B0000000000000000000000B /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Release.xcconfig"; sourceTree = "<group>"; };
-		B0000000000000000000000C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
+		B00000000000000000000001 /* SessionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionModel.swift; sourceTree = "<group>"; };
+		B00000000000000000000002 /* AppleSignInPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSignInPresenter.swift; sourceTree = "<group>"; };
+		B00000000000000000000003 /* ConfigurationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigurationView.swift; sourceTree = "<group>"; };
+		B00000000000000000000004 /* AuthenticationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticationView.swift; sourceTree = "<group>"; };
+		B00000000000000000000005 /* AppRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRootView.swift; sourceTree = "<group>"; };
+		B00000000000000000000006 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		B00000000000000000000007 /* EmailVerificationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailVerificationView.swift; sourceTree = "<group>"; };
+		B00000000000000000000008 /* AuthenticationFields.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticationFields.swift; sourceTree = "<group>"; };
+		B00000000000000000000009 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
+		B0000000000000000000000A /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		B0000000000000000000000B /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+		B0000000000000000000000C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B0000000000000000000000D /* Info-Debug.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info-Debug.plist"; sourceTree = "<group>"; };
-		B0000000000000000000000E /* SyncDemo.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "SyncDemo.entitlements"; sourceTree = "<group>"; };
+		B0000000000000000000000E /* SyncDemo.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SyncDemo.entitlements; sourceTree = "<group>"; };
 		B0000000000000000000000F /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
 		B00000000000000000000010 /* AccountSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSettingsView.swift; sourceTree = "<group>"; };
 		B00000000000000000000011 /* ProfileEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileEditorView.swift; sourceTree = "<group>"; };
 		B00000000000000000000021 /* Todo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Todo.swift; sourceTree = "<group>"; };
-		B00000000000000000000022 /* TodoSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoSchema.swift; sourceTree = "<group>"; };
 		B00000000000000000000023 /* TodoRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoRepository.swift; sourceTree = "<group>"; };
 		B00000000000000000000024 /* TodoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoStore.swift; sourceTree = "<group>"; };
 		B00000000000000000000025 /* TaskCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskCard.swift; sourceTree = "<group>"; };
@@ -73,14 +70,14 @@
 		B00000000000000000000029 /* Palette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Palette.swift; sourceTree = "<group>"; };
 		B0000000000000000000002A /* TagPill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagPill.swift; sourceTree = "<group>"; };
 		B0000000000000000000002B /* Tag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tag.swift; sourceTree = "<group>"; };
-		B0000000000000000000002C /* CountdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Countdown/CountdownView.swift; sourceTree = "<group>"; };
-		B0000000000000000000002D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Business/Models/DayPlanning.swift; sourceTree = SOURCE_ROOT; };
-		B0000000000000000000002E = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Business/Models/Countdown.swift; sourceTree = SOURCE_ROOT; };
-		B0000000000000000000002F = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Business/Models/Workspace.swift; sourceTree = SOURCE_ROOT; };
-		B00000000000000000000030 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Groups/WorkspaceView.swift; sourceTree = SOURCE_ROOT; };
-		B00000000000000000000031 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Business/Notifications/DayNotifications.swift; sourceTree = SOURCE_ROOT; };
-		B00000000000000000000032 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Business/Membership/DayMembership.swift; sourceTree = SOURCE_ROOT; };
-		B00000000000000000000033 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Groups/GroupInvitations.swift; sourceTree = SOURCE_ROOT; };
+		B0000000000000000000002C /* Countdown/CountdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Countdown/CountdownView.swift; sourceTree = "<group>"; };
+		B0000000000000000000002D /* Business/Models/DayPlanning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Business/Models/DayPlanning.swift; sourceTree = SOURCE_ROOT; };
+		B0000000000000000000002E /* Business/Models/Countdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Business/Models/Countdown.swift; sourceTree = SOURCE_ROOT; };
+		B0000000000000000000002F /* Business/Models/Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Business/Models/Workspace.swift; sourceTree = SOURCE_ROOT; };
+		B00000000000000000000030 /* Features/Groups/WorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Groups/WorkspaceView.swift; sourceTree = SOURCE_ROOT; };
+		B00000000000000000000031 /* Business/Notifications/DayNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Business/Notifications/DayNotifications.swift; sourceTree = SOURCE_ROOT; };
+		B00000000000000000000032 /* Business/Membership/DayMembership.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Business/Membership/DayMembership.swift; sourceTree = SOURCE_ROOT; };
+		B00000000000000000000033 /* Features/Groups/GroupInvitations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Groups/GroupInvitations.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -89,7 +86,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				A0000000000000000000000E /* PebbleSDK in Frameworks */,
-				A00000000000000000000042 /* GRDB in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -107,13 +103,12 @@
 			);
 			sourceTree = "<group>";
 		};
-		D00000000000000000000008 /* Business */ = {
+		A00000000000000000000004 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				D00000000000000000000009 /* Models */,
-				D0000000000000000000000A /* Storage */,
+				A00000000000000000000008 /* SyncDemo.app */,
 			);
-			path = Business;
+			name = Products;
 			sourceTree = "<group>";
 		};
 		D00000000000000000000001 /* App */ = {
@@ -129,14 +124,14 @@
 		D00000000000000000000002 /* Features */ = {
 			isa = PBXGroup;
 			children = (
-				B0000000000000000000002C /* CountdownView.swift */,
-				B0000000000000000000002D,
-				B0000000000000000000002E,
-				B00000000000000000000032,
-				B00000000000000000000033,
-				B00000000000000000000031,
-				B00000000000000000000030,
-				B0000000000000000000002F,
+				B0000000000000000000002C /* Countdown/CountdownView.swift */,
+				B0000000000000000000002D /* Business/Models/DayPlanning.swift */,
+				B0000000000000000000002E /* Business/Models/Countdown.swift */,
+				B00000000000000000000032 /* Business/Membership/DayMembership.swift */,
+				B00000000000000000000033 /* Features/Groups/GroupInvitations.swift */,
+				B00000000000000000000031 /* Business/Notifications/DayNotifications.swift */,
+				B00000000000000000000030 /* Features/Groups/WorkspaceView.swift */,
+				B0000000000000000000002F /* Business/Models/Workspace.swift */,
 				D00000000000000000000003 /* Authentication */,
 				D00000000000000000000004 /* Home */,
 				D0000000000000000000000C /* Tasks */,
@@ -190,14 +185,6 @@
 			path = Configuration;
 			sourceTree = "<group>";
 		};
-		A00000000000000000000004 /* Products */ = {
-			isa = PBXGroup;
-			children = (
-				A00000000000000000000008 /* SyncDemo.app */,
-			);
-			name = Products;
-			sourceTree = "<group>";
-		};
 		D00000000000000000000007 /* Profile */ = {
 			isa = PBXGroup;
 			children = (
@@ -206,6 +193,15 @@
 				B00000000000000000000011 /* ProfileEditorView.swift */,
 			);
 			path = Profile;
+			sourceTree = "<group>";
+		};
+		D00000000000000000000008 /* Business */ = {
+			isa = PBXGroup;
+			children = (
+				D00000000000000000000009 /* Models */,
+				D0000000000000000000000A /* Storage */,
+			);
+			path = Business;
 			sourceTree = "<group>";
 		};
 		D00000000000000000000009 /* Models */ = {
@@ -220,7 +216,6 @@
 		D0000000000000000000000A /* Storage */ = {
 			isa = PBXGroup;
 			children = (
-				B00000000000000000000022 /* TodoSchema.swift */,
 				B00000000000000000000023 /* TodoRepository.swift */,
 			);
 			path = Storage;
@@ -277,7 +272,6 @@
 			name = SyncDemo;
 			packageProductDependencies = (
 				A0000000000000000000000C /* PebbleSDK */,
-				A00000000000000000000041 /* GRDB */,
 			);
 			productName = SyncDemo;
 			productReference = A00000000000000000000008 /* SyncDemo.app */;
@@ -303,7 +297,6 @@
 			mainGroup = A00000000000000000000003;
 			packageReferences = (
 				A00000000000000000000006 /* XCLocalSwiftPackageReference "../../sdk/ios" */,
-				A00000000000000000000040 /* XCRemoteSwiftPackageReference "GRDB.swift" */,
 			);
 			productRefGroup = A00000000000000000000004 /* Products */;
 			projectDirPath = "";
@@ -332,7 +325,6 @@
 				C00000000000000000000010 /* AccountSettingsView.swift in Sources */,
 				C00000000000000000000011 /* ProfileEditorView.swift in Sources */,
 				C00000000000000000000021 /* Todo.swift in Sources */,
-				C00000000000000000000022 /* TodoSchema.swift in Sources */,
 				C00000000000000000000023 /* TodoRepository.swift in Sources */,
 				C00000000000000000000024 /* TodoStore.swift in Sources */,
 				C00000000000000000000025 /* TaskCard.swift in Sources */,
@@ -342,14 +334,14 @@
 				C00000000000000000000029 /* Palette.swift in Sources */,
 				C0000000000000000000002A /* TagPill.swift in Sources */,
 				C0000000000000000000002B /* Tag.swift in Sources */,
-				C0000000000000000000002C /* CountdownView.swift in Sources */,
-				C0000000000000000000002D,
-				C0000000000000000000002E,
-				C00000000000000000000032,
-				C00000000000000000000033,
-				C00000000000000000000031,
-				C00000000000000000000030,
-				C0000000000000000000002F,
+				C0000000000000000000002C /* Countdown/CountdownView.swift in Sources */,
+				C0000000000000000000002D /* Business/Models/DayPlanning.swift in Sources */,
+				C0000000000000000000002E /* Business/Models/Countdown.swift in Sources */,
+				C00000000000000000000032 /* Business/Membership/DayMembership.swift in Sources */,
+				C00000000000000000000033 /* Features/Groups/GroupInvitations.swift in Sources */,
+				C00000000000000000000031 /* Business/Notifications/DayNotifications.swift in Sources */,
+				C00000000000000000000030 /* Features/Groups/WorkspaceView.swift in Sources */,
+				C0000000000000000000002F /* Business/Models/Workspace.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -383,6 +375,9 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = B0000000000000000000000A /* Debug.xcconfig */;
 			buildSettings = {
+				INFOPLIST_KEY_CFBundleDisplayName = "Pebble Demo";
+				INFOPLIST_KEY_NSCameraUsageDescription = "扫描用户二维码以发送分组邀请";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接局域网开发服务器";
 			};
 			name = Debug;
 		};
@@ -390,6 +385,9 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = B0000000000000000000000B /* Release.xcconfig */;
 			buildSettings = {
+				INFOPLIST_KEY_CFBundleDisplayName = "Pebble Demo";
+				INFOPLIST_KEY_NSCameraUsageDescription = "扫描用户二维码以发送分组邀请";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接局域网开发服务器";
 			};
 			name = Release;
 		};
@@ -419,24 +417,11 @@
 /* Begin XCLocalSwiftPackageReference section */
 		A00000000000000000000006 /* XCLocalSwiftPackageReference "../../sdk/ios" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = "../../sdk/ios";
+			relativePath = ../../sdk/ios;
 		};
 /* End XCLocalSwiftPackageReference section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		A00000000000000000000040 /* XCRemoteSwiftPackageReference "GRDB.swift" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/groue/GRDB.swift.git";
-			requirement = {kind = exactVersion; version = 7.12.1; };
-		};
-/* End XCRemoteSwiftPackageReference section */
-
 /* Begin XCSwiftPackageProductDependency section */
-		A00000000000000000000041 /* GRDB */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = A00000000000000000000040 /* XCRemoteSwiftPackageReference "GRDB.swift" */;
-			productName = GRDB;
-		};
 		A0000000000000000000000C /* PebbleSDK */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = A00000000000000000000006 /* XCLocalSwiftPackageReference "../../sdk/ios" */;

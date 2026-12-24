@@ -2,28 +2,14 @@
 """Build and verify the real mobile SDK -> HTTP -> Turso -> local SQLite path.
 Uses an isolated temporary database and does not modify developer data.
 """
-import argparse, uuid, json, os, pathlib, secrets, shutil, socket, socketserver, subprocess, tempfile, threading, time, urllib.request, re, quopri
+import argparse, uuid, json, os, pathlib, secrets, socket, socketserver, subprocess, tempfile, threading, time, urllib.request, re, quopri
 
 parser = argparse.ArgumentParser()
-mode = parser.add_mutually_exclusive_group()
-mode.add_argument("--flutter", action="store_true", help="run the Flutter SDK instead of Swift")
-mode.add_argument("--flutter-swift", action="store_true", help="test Flutter/Swift interoperability")
-mode.add_argument("--flutter-kotlin", action="store_true", help="test Flutter/Kotlin on the Android target selected by ANDROID_SERIAL")
+parser.add_argument('--ios-simulator', help='Run the SDK tests on the iOS simulator with this UDID')
+parser.add_argument('--android-serial', help='Run the Android demo tests on this ADB device as well')
 args = parser.parse_args()
 
 root = pathlib.Path(__file__).resolve().parent.parent
-if args.flutter_kotlin:
-    serial = os.environ.get('ANDROID_SERIAL')
-    sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
-    adb_path = shutil.which('adb') or (str(pathlib.Path(sdk) / 'platform-tools' / 'adb') if sdk else None)
-    if not serial or not serial.startswith('emulator-') or not adb_path:
-        parser.error('Set ANDROID_SERIAL to the test emulator and put adb on PATH or set ANDROID_HOME')
-    adb = [adb_path, '-s', serial]
-    android = root / 'dome/android'
-    subprocess.run(['./gradlew', 'assembleDebug', 'assembleDebugAndroidTest'], cwd=android, check=True)
-    for apk in ('apk/debug/dome-debug.apk', 'apk/androidTest/debug/dome-debug-androidTest.apk'):
-        subprocess.run(adb + ['install', '-r', str(android / 'build/outputs' / apk)], check=True)
-
 captured_mail = []
 class SMTPHandler(socketserver.StreamRequestHandler):
     def sendline(self, value): self.wfile.write((value + "\r\n").encode())
@@ -47,6 +33,12 @@ class SMTPHandler(socketserver.StreamRequestHandler):
                     if row in (b".\r\n", b".\n", b""): break
                     rows.append(row[1:] if row.startswith(b"..") else row)
                 captured_mail.append(b"".join(rows).decode(errors="replace"))
+                # Only the isolated Swift signup fixture reads this temporary mailbox.
+                mail = quopri.decodestring(b"".join(rows)).decode(errors="replace")
+                if "signup-sdk@example.test" in mail:
+                    match = re.search(r'(?:验证码|code).{0,32}?(\d{6})', mail, re.IGNORECASE)
+                    if match:
+                        (pathlib.Path(data) / 'signup-code').write_text(match[1])
                 self.sendline("250 queued")
             elif verb == "QUIT":
                 self.sendline("221 Bye"); return
@@ -57,8 +49,7 @@ class SMTPServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
 with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
     binary = pathlib.Path(data)/'pebble'
-    if not (args.flutter or args.flutter_kotlin):
-        subprocess.run(['make', 'build-sync-apple'], cwd=root, check=True)
+    subprocess.run(['make', 'build-sync-apple'], cwd=root, check=True)
     subprocess.run(['go', 'build', '-tags', 'no_default_driver', '-o', str(binary), './server/cmd/pebble'], cwd=root, check=True)
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
@@ -119,7 +110,7 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
             owned = signed_in + " && _created_by = @request.auth.id"
             notes = api('/api/collections', {
                 'name': 'notes', 'type': 'base',
-                'fields': [{'name': 'title', 'type': 'text', 'required': args.flutter}, {'name': 'done', 'type': 'bool'}],
+                'fields': [{'name': 'title', 'type': 'text', 'required': False}, {'name': 'done', 'type': 'bool'}],
                 'listRule': signed_in, 'viewRule': signed_in, 'createRule': signed_in,
                 'updateRule': owned + ' && @request.body._created_by:changed = false',
                 'deleteRule': owned,
@@ -141,27 +132,35 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
             ]}, admin, method='PATCH')
             rules_path = '/api/sync-rules/v1/collections/' + notes['id']
             assert api(rules_path, token=admin)['enabled'] is False
-            api(rules_path, {'enabled': True, 'query': 'SELECT * FROM notes WHERE _created_by = auth.user_id()',
-                             'auto_subscribe': True, 'priority': 3}, admin, method='PUT')
-            for _ in range(50):
+            rule = {'enabled': True, 'query': 'SELECT * FROM notes WHERE _created_by = auth.user_id()',
+                    'auto_subscribe': True, 'priority': 3}
+            api(rules_path, rule, admin, method='PUT')
+            retries = 0
+            for _ in range(60):
                 rules = api(rules_path, token=admin)
                 if rules['active'] and not rules['pending']:
                     break
-                assert not rules.get('error'), rules
+                error = rules.get('error') or ''
+                if 'database snapshot is stale' in error and retries < 3:
+                    retries += 1
+                    time.sleep(.2 * retries)
+                    api(rules_path, rule, admin, method='PUT')
+                else:
+                    assert not error, rules
                 time.sleep(.1)
             else:
                 raise RuntimeError('collection sync rule did not become active')
             def register(target):
                 received = len(captured_mail)
-                challenge = api('/api/auth/v1/challenges', {'channel':'email','target':target,'purpose':'register','locale':'zh-CN'})
+                challenge = api('/api/auth/v1/otp/send', {'channel':'email','target':target,'purpose':'register','locale':'zh-CN'})
                 assert len(captured_mail) > received, '验证码邮件未送达本地 SMTP 测试服务器'
                 decoded_mail = quopri.decodestring(captured_mail[-1].encode()).decode(errors='replace')
                 code_match = re.search(r'验证码.{0,16}?(\d{6})', decoded_mail)
                 assert code_match, '测试邮件中未找到验证码'
-                return api('/api/auth/v1/verify', {'challenge_id':challenge['challenge_id'],'channel':'email','target':target,'purpose':'register','code':code_match.group(1),'password':user_password,'device_id':str(uuid.uuid4()),'device_platform':'iOS','device_model':'iPhone','device_os_version':'17','app_version':'1','app_build':'1'})
+                return api('/api/auth/v1/signup', {'challenge_id':challenge['challenge_id'],'channel':'email','target':target,'purpose':'register','code':code_match.group(1),'password':user_password,'device_id':str(uuid.uuid4()),'device_platform':'iOS','device_model':'iPhone','device_os_version':'17','app_version':'1','app_build':'1'})
 
             auth = register('swift@example.test')
-            events_auth = api('/api/auth/v1/password/login', {
+            events_auth = api('/api/auth/v1/signin/password', {
                 'channel': 'email', 'target': 'swift@example.test', 'password': user_password,
                 'device_id': str(uuid.uuid4()), 'device_platform': 'iOS', 'device_model': 'iPhone',
                 'device_os_version': '17', 'app_version': '1', 'app_build': '1',
@@ -170,53 +169,51 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
             assert methods['methods'][0]['enabled'] and methods['methods'][0]['ready']
             config = api('/api/auth/v1/admin/config', token=admin)
             assert config['mode'] == 'development'
+            schema = api('/api/sync-rules/v1/client-schema', token=admin)
+            projected = next(table for table in schema['tables'] if table['name'] == 'notes')
+            columns = {field['name']: field for field in projected['columns']}
+            assert columns['labels']['logical_type'] == 'enum_text_array'
+            assert columns['related']['logical_type'] == 'relation_array'
+            assert columns['tags']['type'] == 'json'
+            assert not columns['_created_by']['writable']
             test_env = dict(os.environ, SYNC_E2E_URL=base, SYNC_E2E_PASSWORD=user_password, SYNC_E2E_CREDENTIALS=json.dumps(auth), SYNC_E2E_EVENTS_CREDENTIALS=json.dumps(events_auth), SYNC_E2E_PRINCIPAL=auth['record']['collectionId']+':'+auth['record']['id'], SYNC_E2E_ADMIN=admin, CLANG_MODULE_CACHE_PATH='/private/tmp/sync-clang-cache')
-            if args.flutter_swift:
-                swift_test = ['swift', 'test', '--package-path', 'sdk/ios', '--filter',
-                              'FlutterInteropTests.testExchangesChangesWithFlutter']
-                subprocess.run(['swift', 'build', '--build-tests', '--package-path', 'sdk/ios'],
-                               cwd=root, env=test_env, check=True)
-                test_env['PEBBLE_FLUTTER_INTEROP'] = 'interop-' + uuid.uuid4().hex
-                with subprocess.Popen(swift_test + ['--skip-build'], cwd=root, env=test_env) as swift:
-                    try:
-                        subprocess.run(['flutter', 'test', 'test/native_interop_test.dart'],
-                                       cwd=root / 'sdk/flutter', env=test_env, check=True)
-                        if swift.wait(timeout=60) != 0:
-                            raise RuntimeError('Swift Flutter interoperability test failed')
-                    finally:
-                        if swift.poll() is None:
-                            swift.terminate()
-            elif args.flutter_kotlin:
-                marker = 'interop-' + uuid.uuid4().hex
-                test_env.update(PEBBLE_FLUTTER_INTEROP=marker, PEBBLE_NATIVE_PEER='Kotlin')
-                kotlin = adb + ['shell', 'am', 'instrument', '-w', '-r',
-                                '-e', 'class', 'com.pebble.demo.PebbleSyncTest#interoperatesWithFlutterSdk',
-                                '-e', 'server', f'http://10.0.2.2:{port}', '-e', 'email', 'swift@example.test',
-                                '-e', 'password', user_password, '-e', 'flutterInterop', marker,
-                                'com.pebble.demo.test/androidx.test.runner.AndroidJUnitRunner']
-                with tempfile.TemporaryFile(mode='w+') as output:
-                    with subprocess.Popen(kotlin, stdout=output, stderr=subprocess.STDOUT) as peer:
-                        try:
-                            subprocess.run(['flutter', 'test', 'test/native_interop_test.dart'],
-                                           cwd=root / 'sdk/flutter', env=test_env, check=True)
-                            peer.wait(timeout=65)
-                        finally:
-                            if peer.poll() is None:
-                                peer.terminate()
-                                peer.wait(timeout=10)
-                            output.seek(0)
-                            report = output.read()
-                            print(report)
-                        if peer.returncode or 'OK (1 test)' not in report:
-                            raise RuntimeError('Kotlin Flutter interoperability test failed')
-            elif args.flutter:
-                register('flutter-alt@example.test')
-                subprocess.run(
-                    ['flutter', 'test', 'test/real_server_test.dart'],
-                    cwd=root / 'sdk/flutter', env=test_env, check=True,
-                )
+            if args.ios_simulator:
+                simulator_env = dict(os.environ)
+                for key, value in test_env.items():
+                    if key.startswith('SYNC_E2E_'):
+                        simulator_env['TEST_RUNNER_' + key] = value
+                command = ['xcodebuild', '-scheme', 'PebbleSDK', '-sdk', 'iphonesimulator', '-destination',
+                           'platform=iOS Simulator,id=' + args.ios_simulator,
+                           '-parallel-testing-enabled', 'NO', '-quiet', 'test']
+                subprocess.run(command, cwd=root / 'sdk/ios', env=simulator_env, check=True)
             else:
-                subprocess.run(['swift','test','--package-path','sdk/ios','--filter',os.environ.get('PEBBLE_SWIFT_TEST_FILTER','testRealServer'),'--skip','HabitTests.testRealServerHabitApp'],cwd=root,env=test_env,check=True)
+                test_env["SYNC_E2E_MAILBOX"] = str(pathlib.Path(data) / "signup-code")
+                subprocess.run(['swift', 'test', '--package-path', 'sdk/ios', '--filter',
+                                os.environ.get('PEBBLE_SWIFT_TEST_FILTER', 'testRealServer')],
+                               cwd=root, env=test_env, check=True)
+            if args.android_serial:
+                android = root / 'dome/android'
+                subprocess.run(['./gradlew', 'assembleDebug', 'assembleDebugAndroidTest'], cwd=android, check=True)
+                adb = ['adb', '-s', args.android_serial]
+                for apk in ('debug/dome-debug.apk', 'androidTest/debug/dome-debug-androidTest.apk'):
+                    subprocess.run([*adb, 'install', '-r', str(android / 'build/outputs/apk' / apk)], check=True)
+                physical = not args.android_serial.startswith('emulator-')
+                if physical:
+                    subprocess.run([*adb, 'reverse', f'tcp:{port}', f'tcp:{port}'], check=True)
+                try:
+                    host = '127.0.0.1' if physical else '10.0.2.2'
+                    result = subprocess.run([*adb, 'shell', 'am', 'instrument', '-w', '-r',
+                                             '-e', 'class', 'com.pebble.demo.PebbleSyncTest',
+                                             '-e', 'serverURL', f'http://{host}:{port}',
+                                             '-e', 'password', user_password,
+                                             'com.pebble.demo.test/androidx.test.runner.AndroidJUnitRunner'],
+                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                finally:
+                    if physical:
+                        subprocess.run([*adb, 'reverse', '--remove', f'tcp:{port}'], check=False)
+                print(result.stdout.replace(user_password, '<redacted>'))
+                if result.returncode or 'OK (2 tests)' not in result.stdout:
+                    raise RuntimeError('Android Rust SDK tests failed')
         except Exception:
             log.seek(0)
             # Avoid printing bearer tokens from installer logs.
