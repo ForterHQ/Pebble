@@ -224,7 +224,7 @@ func (r Replicator) replicate(ctx context.Context) (bool, error) {
 		}
 		relation.prepare(columns)
 	}
-	batch := replicaBatch{replicaChanges: newReplicaChanges()}
+	batch := replicaBatch{replicaChanges: newReplicaChanges(), snapshot: tx}
 	switch {
 	case full || deployment != nil:
 		if err := batch.baseline(ctx, tx, target.version, relations, r.status == active); err != nil {
@@ -279,6 +279,7 @@ func (r Replicator) recoverReplica(ctx context.Context, tx *sql.Tx, previous rep
 }
 
 type sourceProjection struct {
+	files         map[string]streams.Column
 	source, table string
 	streams.Projection
 }
@@ -304,6 +305,8 @@ func newReplicaChanges() replicaChanges {
 }
 
 type replicaBatch struct {
+	snapshot     *sql.Tx
+	assetUpdates []string
 	replicaChanges
 	changes []replicaChanges
 	events  []ReplicationEvent
@@ -396,6 +399,8 @@ func annotateClientColumns(ctx context.Context, tx *sql.Tx, table string, column
 		return err
 	}
 	var schema []struct {
+		ID           string
+		Protected    bool
 		Name         string
 		Type         string
 		ValueType    string
@@ -422,6 +427,7 @@ func annotateClientColumns(ctx context.Context, tx *sql.Tx, table string, column
 				logicalType += "_array"
 			}
 		case "file":
+			logicalType = "file"
 			if field.MaxSelect > 1 {
 				logicalType = "file_array"
 			}
@@ -435,13 +441,17 @@ func annotateClientColumns(ctx context.Context, tx *sql.Tx, table string, column
 				continue
 			}
 			columns[i].LogicalType = logicalType
+			if field.Type == "file" && !field.Hidden {
+				columns[i].FileID = field.ID
+				columns[i].FileProtected = field.Protected
+			}
 			if field.Type == "relation" {
 				columns[i].RelationTarget = field.CollectionID
 				columns[i].RelationMany = field.MaxSelect > 1
 			}
 			columns[i].ClientWritable = !system && collectionType == "base" && table != "users" &&
 				field.Name != "id" && field.Name != CreatedByField && !field.Hidden &&
-				field.Type != "password" && field.Type != "autodate" && field.Type != "file"
+				field.Type != "password" && field.Type != "autodate"
 			break
 		}
 	}
@@ -524,6 +534,11 @@ func (b *replicaBatch) replay(ctx context.Context, tx *sql.Tx, after, head, vers
 		if event.kind == 2 {
 			transaction = 0
 			continue
+		}
+		if event.table == assetTable && event.before != nil && event.after != nil {
+			if err := b.trackAssetUpdate(event); err != nil {
+				return after, err
+			}
 		}
 		if relations[event.table] != nil {
 			events = append(events, event)
@@ -706,6 +721,11 @@ func (b replicaBatch) project(ctx context.Context, projection sourceProjection, 
 			b.buckets[name] = members
 		}
 		members[rowKey{row.Table, row.ID, row.Subkey}] = row
+		if len(projection.files) > 0 {
+			if err := projectAssets(ctx, b.snapshot, projection, row, args, members); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

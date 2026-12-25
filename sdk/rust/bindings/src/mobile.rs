@@ -301,3 +301,9 @@ pub fn compile_local_schema(input: Vec<u8>) -> Result<Vec<SqlStatement>, LocalDa
         })
         .collect())
 }
+
+/// 创建离线可用的正式记录 ID。
+#[uniffi::export]
+pub fn model_record_id() -> Result<String, LocalDatabaseError> {
+    Ok(pebble::new_record_id()?)
+}

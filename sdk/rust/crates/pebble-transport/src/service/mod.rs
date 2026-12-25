@@ -512,6 +512,12 @@ impl Client {
         stream_content_type: Option<&'static str>,
     ) -> ApiResult<(Response, CancellationToken)> {
         let mut request = self.request(&["sync", route], Some(body))?;
+        if route == "asset" {
+            request.headers_mut().insert(
+                CONTENT_TYPE,
+                HeaderValue::from_static("application/octet-stream"),
+            );
+        }
         if let Some(content_type) = stream_content_type {
             *request.timeout_mut() = None;
             request
@@ -520,6 +526,22 @@ impl Client {
         }
         let response = self.authenticated(request, epoch).await?;
         Ok((response, epoch.cancellation.clone()))
+    }
+
+    pub fn asset_url(&self, id: &str, query: &str) -> ApiResult<String> {
+        let mut endpoint = self.inner.endpoint.clone();
+        endpoint
+            .path_segments_mut()
+            .map_err(|_| ApiError::Protocol)?
+            .pop_if_empty()
+            .extend(["api", "assets", "v1", id]);
+        if !query.is_empty() {
+            endpoint.set_query(Some(query));
+        }
+        endpoint
+            .query_pairs_mut()
+            .append_pair("syncEnvironment", &self.inner.environment);
+        Ok(endpoint.to_string())
     }
 
     pub fn sync_identity(&self) -> ApiResult<(Epoch, String, String)> {

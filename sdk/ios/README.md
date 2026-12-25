@@ -4,106 +4,200 @@
 
 ## 初始化
 
+在管理后台的「集合 → 同步规则 → 客户端模型」选择 Swift，生成预览并将下载的 `AppModels.swift` 加入应用 target。模型使用当前已发布规则，多条规则投影到同一张表时导出共有列。也可以下载 Schema 后用命令行生成。
+
+```sh
+pebble models generate --schema pebble.schema.json --language swift -o AppModels.swift
+```
+
 ```swift
 import Foundation
 import PebbleSDK
 
-let synced = try Schema(tables: [
-    .table("projects", columns: [.text("name")]),
-    .table("todos", columns: [
-        .text("title", required: true),
-        .bool("done", default: false),
-        .date("due"),
-        .json("details"),
-        .relation("project", to: "projects"),
-        .select("priority", type: .int),
-        .select("labels", type: .text, multiple: true)
-    ], indexes: [["project", "due"]])
-])
-let client = try await PebbleClient.open(.init(
-    url: URL(string: "https://api.example.com")!,
-    environment: .production,
-    database: .init(schema: synced),
-    localStore: .init(
-        deviceSchema: .init(tables: [
-            .table("settings", columns: [.bool("compact", default: false)])
-        ]),
-        accountSchema: .init(tables: [
-            .table("drafts", columns: [.text("body", required: true), .date("edited_at")])
-        ])
-    ),
-    storage: .init(directory: .applicationSupportDirectory),
-    sync: .init(enabledByDefault: true, includeDefaultStreams: true)
-))
+@PebbleModel("preferences")
+final class Preferences {
+    var compact: Bool = false
+}
+
+@PebbleModel("drafts")
+final class PrivateDraft {
+    @Field("body", required: true, fieldID: "draft_body") var body: String
+    var savedAt: Date?
+    var thumbnail: Data?
+}
+
+@MainActor
+func start(serverURL: URL) async throws -> PebbleClient {
+    try await PebbleClient.open(.init(
+        url: serverURL,
+        environment: .production,
+        database: .init(models: AppModels.synced),
+        localStore: .init(
+            deviceModels: [Preferences.self],
+            accountModels: [PrivateDraft.self]
+        ),
+        sync: .init(enabledByDefault: true, includeDefaultStreams: true)
+    ))
+}
 ```
 
-只使用认证、用户资料和云方法时，调用 `let client = try await PebbleClient.open(.init(url: serverURL))` 即可。相同地址和环境复用同一个客户端。iOS 自动跟踪前后台和网络变化，应用释放 SDK 时调用 `await client.close()`。
+`client.database` 读写当前账号的同步记录。`client.localStore.device` 在本次安装中共享，`client.localStore.account` 只保存当前账号的本地记录。账号切换后旧账号的对象、草稿、游标、回执和查询失效。
+
+只用认证、用户资料和云方法时，调用 `try await PebbleClient.open(.init(url: serverURL))`。同一服务和环境复用已打开的客户端。退出应用服务时调用 `await client.close()`。
 
 Rust Core 生成设备 ID。Keychain 保存设备 ID、安装 ID 和会话凭证。启动时比对 Keychain、UserDefaults 和排除备份的安装标记文件。重新安装后保留 Keychain 中有效的设备 ID，生成新的安装 ID，清除旧登录，并切换本地数据库目录。安全存储暂时不可读时，`open` 抛出 `PebbleError`，错误码为 `.secureStorageUnavailable`，恢复访问后可重试。
 
-### Schema 与后台字段
+## 模型与字段
 
-可通过管理接口 `GET /api/sync-rules/v1/client-schema` 导出已发布字段，随 App 打包为 `schema.json`，通过 `try Schema.load(resource: "schema")` 读取，也可传入 `Schema(manifest: data)`。同步连接会校验声明的字段及其逻辑类型。所有同步表都包含文本主键 `id`。Swift 链式 API 使用 JSON 值，原生 SQL 使用 SQLite 值。
+手写模型时把类型注册为 `.init(models: [Project.self, Todo.self])`。每个持久化字段单独声明为带显式类型的 `var`。宏提供文本主键 `id`、查询字段 `Fields`、可编辑的 `Draft` 和可跨任务传递的 `Snapshot`。
 
-| 后台字段 | 同步 Schema | 链式写入 |
-| --- | --- | --- |
-| 文本、富文本、URL、邮件 | `.text`、`.editor`、`.url`、`.email` | `.text("value")` |
-| 整数、浮点数 | `.integer`、`.number` | `.integer(2)`、`.number(2.5)` |
-| 布尔 | `.bool` | `.bool(true)` |
-| 日期、自动日期 | `.date`、`.autoDate` | `.date(date)`，自动日期由服务端维护 |
-| JSON、地理点 | `.json`、`.geoPoint` | `.object(...)`、`.array(...)` 等 JSON 值 |
-| 单值关联 | `.relation("project", to: "projects")` | ID 文本或 `.null` |
-| 多值关联 | `.relation("members", to: "members", multiple: true)` | 关联 ID 数组 |
-| 文件 | `.file("cover")`、`.file("photos", multiple: true)` | 由服务端维护 |
-| 整数单选 | `.select("priority", type: .int)` | `.integer(0)` |
-| 文本单选 | `.select("stage", type: .text)` | `.text("draft")` |
-| 整数多选 | `.select("codes", type: .int, multiple: true)` | `.array([.integer(0), .integer(2)])` |
-| 文本多选 | `.select("labels", type: .text, multiple: true)` | `.array([.text("work")])` |
+```swift
+@PebbleModel("projects")
+final class Project {
+    @Index var name: String
+    @Backlink(\Todo.project) var tasks: Backlink<Todo>
+}
 
-单选用 `.null` 清空，多选用 `.array([])` 清空。默认值和可用编码由后端集合定义。同步日期用 UTC 文本，本地 `.date` 列用 UTC 毫秒时间戳，通过 `.timestamp(date)` 构造。设备、账号本地表可声明文本、整数、浮点、布尔、日期、JSON、二进制字段与索引。提高本地 Schema 版本时，可用 `.init(to: 2, statements: ["ALTER TABLE drafts ADD COLUMN title TEXT"])` 声明逐版迁移。
+@PebbleModel("todos", indexes: [["done", "title"]])
+final class Todo {
+    @Field(required: true, max: 120) var title: String
+    var done: Bool = false
+    var due: Date?
+    @JSON var tags: [String] = []
+    @Relation var project: Project?
+    @Relation var reviewers: [Project]
+    @File var cover: PebbleFile?
+    @File var attachments: [PebbleFile]
+    @UpdatedAt var updated: Date?
+}
+```
+
+| 后台字段 | Swift 属性 |
+| --- | --- |
+| 文本、富文本、URL、邮件 | `String` |
+| 数字 | `Double`，仅整数用 `Int64` 和 `@Field(kind: .number, integerOnly: true)` |
+| 布尔 | `Bool` |
+| 日期、自动日期 | `Date?`、`@CreatedAt` 或 `@UpdatedAt` |
+| JSON、坐标 | `@JSON` 加 Codable 类型、`GeoPoint?` |
+| 数字或文本选择 | 枚举，单选可选、多选用数组。`rawValue` 为编码，`label` 为备注，未识别值保存在 `.unknown` |
+| 单关联、多关联 | `@Relation` 加可选模型或模型数组。目标未同步时生成 ID 字段 |
+| 单文件、多文件 | `@File` 加 `PebbleFile?` 或 `[PebbleFile]` |
+
+`@ReadOnly` 字段只读，`@Transient` 属性留在 Swift 对象中。本地库还支持 `Data`。本地模型可增加表、可空列及索引，持有稳定 `fieldID` 的列可改名。删除字段或改变类型会中止自动迁移。本地关联用 `@Field(deleteRule: .deny)` 设置删除行为，另有 `.nullify` 和 `.cascade`。同步库遵循服务端集合规则。
 
 ## 数据库与事务
 
+在主隔离域操作实时对象，Rust 异步执行 SQLite 和网络操作。同一数据库内同一记录的实例在存活期间复用。`edit()` 创建副本，`reset()` 放弃修改，`save` 成功后刷新基线。`validationErrors` 可定位到记录、字段和批次索引。
+
 ```swift
-let todos = client.database.from("todos")
-let pending = try await todos
-    .select("id,title,project(*)")
-    .or([
-        .and([.eq("done", .bool(false)), .eq("priority", .integer(0))]),
-        .and([.eq("done", .bool(false)), .eq("priority", .integer(2))])
-    ])
-    .order("due", nullsFirst: false)
-    .range(from: 0, to: 19)
-    .execute()
-let title = pending.value.first?["title"]
-let project = try pending.value.first?.json("project")
-
-let batch = try await client.database.transaction { tx in
-    tx.from("todos").insert(["title": "新增任务", "done": false]).select("id")
-    tx.from("todos").update(["done": true]).in("id", values: ["a", "b"])
-    tx.from("todos").delete().eq("id", value: "c")
+let db = client.database
+let project = try Project.new(in: db, name: "发布")
+let task = try Todo.new(in: db, title: "整理资料")
+try task.link(\.project, to: project)
+let receipt = try await db.transaction { tx in
+    tx.save(task)
+    tx.save(project)
 }
-
-let drafts = try await client.localStore.account.query(
-    "SELECT body FROM drafts WHERE id = ?", parameters: ["draft-1"]
-)
-try await client.localStore.device.from("settings")
-    .upsert(["id": "display", "compact": true]).execute()
+let todo = try await db.from(Todo.self).filter { $0.id == task.id }.include(\.project).single()
+let draft = try todo.edit()
+draft.title = "发布资料"
+try await db.save(draft)
+try await db.update(todo) { $0.done = true }
+let copy = todo.snapshot()
+let siblings = try await todo.project?.tasks.fetch()
 ```
 
-`from` 选择表。直接执行查询或传入 `select()` 会读取全部声明列，`project(*)` 会读取目标表全部声明列。关联结果来自当前账号已同步的本地数据。缺失的单值关联返回空值，多值关联返回按 ID 顺序排列的数组。用 `row.json(...)` 读取嵌套对象、数组和 JSON 字段。
+`projectID`、`reviewerIDs` 返回原始主键。`relationState(\.project)` 区分空值、未加载和不可见的目标。`try await db.load(todo, \.project)` 可按需加载。多关联用 `try draft.append(\.reviewers, projectObject)` 和 `remove` 增删成员。同步端按 ID 合并并发增删，`replace(_:with:)` 完整替换列表。
 
-- `insert` 新增一行或多行。可省略 ID，由 Rust 分配。
-- `upsert` 按传入的 ID 新增或更新，只修改传入字段。
-- `update`、`delete` 根据条件更新或删除。写入后链式调用 `.select(...)` 可返回所选字段。
-- `eq`、`neq`、`gt`、`gte`、`lt`、`lte`、`in`、`is`、`like`、`ilike`、`contains`、`overlaps` 支持条件查询。连续调用按 AND 组合，可用 `and`、`or`、`not` 嵌套。
-- `order` 排序。`limit` 限制行数。`range` 从零开始并包含首尾位置。`count()` 统计筛选结果。`single` 要求一行，`maybeSingle` 允许零行或一行。
-- `watch()` 发送当前快照及后续变化。在 SwiftUI 的 `.task` 中迭代返回的序列，取消任务时结束观察。
-- `get`、`getOptional`、`query`、`executeSQL`、`watch` 支持带参数的 SQLite。原生 SQL 通过 `?` 和 `parameters` 传值。
-- `readTransaction` 在一个快照中执行多条查询。`writeTransaction` 在一个事务中执行读写，步骤失败时回滚。同步库还会在同一个提交内写入上传队列。
-- `client.localStore.device` 在登录前可用，`client.localStore.account` 按账号隔离。两个库支持同名表，均使用上面的查询、SQL 和事务接口。一次事务使用同一个数据库。构建时已绑定账号的查询在账号切换后失效。
+```swift
+let query = db.from(Todo.self)
+    .filter { ($0.done == false && $0.title.contains("资料")) || $0.tags.contains("重要") }
+    .filter { $0.project.any { $0.name == "发布" } }
+    .order(\.title)
+let page = try await query.page(size: 20)
+if let cursor = page.nextCursor {
+    let next = try await query.after(cursor).page(size: 20)
+    print(next.items.count)
+}
+let titles = try await query.values(\.title)
+let copies = try await query.fetchSnapshots()
+try await query.update { $0.done = true }
+try await db.delete(todo)
+```
 
-`client.sync.enabled()` 读取开关，`setEnabled` 修改开关，`setSubscriptions` 替换流订阅，`observeStatus` 持续报告状态。`synchronize()` 等待检查点并报告调用时队列中已确认与被拒绝的事务。`getUploadFailures()` 返回对应事务 ID、错误及出错字段，`retryFailedWrites()` 重试失败写入。SwiftUI 可直接观察 `client.sync.status`。暂停同步期间可以继续在本地读写。
+`fetch`、`first`、`single`、`maybeSingle` 分别返回列表、首项、恰好一条和至多一条。`count`、`exists`、`distinct`、`sum`、`average`、`min`、`max` 在数据库内执行。`watch()` 交付初始及后续列表，`watchChanges()` 还返回新增、更新、移除和移动的 ID。
+
+`db.save([draft1, draft2])` 批量原子保存。`db.transaction` 支持多表混合写入，可用 `tx.update(query, requireChangedCount: 2)` 检查匹配行数。任一步失败整笔回滚。条件删除使用 `query.delete()`，清空整表需显式调用 `db.from(Todo.self).deleteAll()`。`importMany(_:batchSize:)` 分批提交，检查返回值中的失败数量和错误。单笔同步请求上限为 2 MiB。
+
+## SwiftUI
+
+根视图使用 `TodoList().pebble(client)`，界面可直接观察模型属性。编辑表单使用 `@Bindable var draft: Todo.Draft`。
+
+```swift
+import SwiftUI
+
+struct TodoList: View {
+    @Environment(\.pebble) var client
+    @PebbleQuery(Todo.self, filter: { $0.done == false },
+                 order: [.ascending(\.title)], include: [.relation(\.project)],
+                 pageSize: 30) var todos: [Todo]
+
+    var body: some View {
+        List {
+            ForEach(todos) { todo in Text(todo.title) }
+            if $todos.isLoading { ProgressView() }
+            if $todos.error != nil { Button("重试") { $todos.retry() } }
+            if $todos.hasMore { Button("更多") { $todos.loadMore() } }
+        }
+    }
+}
+```
+
+## 同步与冲突
+
+`save` 和 `transaction` 在本地提交后返回。通过 `receipt.status()` 查看状态，`try await receipt.waitForSync(timeout: .seconds(30))` 等待确认。超时后写入仍在队列中。重启后可用 `db.transactionStatus(id)` 查询本机事务号。网络与开关由 `client.sync.status`、`setEnabled`、`setSubscriptions` 和 `synchronize` 管理。
+
+草稿只提交变化字段。本机提交旧版本时若同一字段已被修改会抛出 `ModelError.conflict`。跨设备编辑不同字段可以合并。同一字段的提交被服务端拒绝后，整笔事务回滚，可读取 `try await client.sync.conflicts()` 获取修改内容、基线和字段错误。
+
+- `try await client.sync.resolve(conflict, using: .remote)` 接受远端结果。
+- `try await client.sync.resolve(conflict, using: .local)` 基于本地当前可见版本重新排队，并返回新事务号。若服务端再次修改同一字段，仍会检测冲突。
+- 手动合并时，先读取最新对象，结合 `conflict.changes` 编辑新草稿。确认新事务成功后，使用 `.remote` 清除旧失败记录。
+
+## 同步附件
+
+```swift
+let upload = try Todo.new(in: db, title: "旅行",
+    cover: .data(imageData, name: "封面.jpg"),
+    attachments: localURLs.map { .file(url: $0) })
+let saved = try await db.save(upload)
+let address = try await saved.cover?.url()
+let width = saved.cover?.width
+try await db.update(saved) { $0.attachments.append(.file(url: anotherURL)) }
+try await db.update(saved) { $0.cover = nil }
+```
+
+- 保存时 Rust 将内容复制到当前账号的持久化目录。事务成功后可释放原始 Data 或删除源文件。大文件建议传本地 URL，空文件会被拒绝。
+- 多文件用空数组清空。移除已有文件和追加新文件需要分次提交。
+- 本地待上传文件使用 `file://`。同步确认后重新获取地址。`url()` 同时加载 `info`，包含文件名、长度、MIME 类型、校验值和图片尺寸。本地文件可能尚无 MIME 类型和尺寸。
+- 公开文件可直接访问。私有文件要求有效会话和记录查看权限，URL 有效期为 120 秒，SDK 在内存中最多缓存 90 秒。每次加载重新调用 `url()`，避免持久化带票据的地址。离线且没有有效票据时无法申请新地址。
+
+### 进度与失败恢复
+
+```swift
+for try await batch in client.assets.observeProgress() {
+    for item in batch {
+        print(item.name, item.state, item.fractionCompleted, item.lastError ?? "")
+    }
+}
+```
+
+`try await client.assets.transfers()` 返回当前队列快照。状态依次为 `pending`（等待或传输中）、`submitting`（提交整笔事务）、`committed`（等待检查点）。确认后移出队列。上传进度达到 100% 时，业务记录仍可能提交失败。
+
+网络中断后 SDK 自动探测服务端偏移并续传。服务端明确拒绝或本地文件无法读取时，整笔写入回滚，队列标记为 `failed`。通过 `try await client.sync.getUploadFailures()` 按事务 ID 查看原因。每个失败事务只需处理一次。
+
+- 原因已消除时，调用 `try await client.assets.retry(transactionID: id)`，返回新事务 ID。已暂存且未过期的附件会被复用。
+- 遇到大小超限或 `ASSET_CONFLICT`，先通过 `localURL` 保留需要的内容，再读取最新记录并重新提交修改。原样重试仍会检查原来的附件版本。
+- 调用 `try await client.assets.discard(transactionID: id)` 会放弃整笔失败写入并删除其本机副本。已上传但未绑定的文件由服务端自动回收。
 
 ## 登录、注册和验证码
 

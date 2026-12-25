@@ -19,6 +19,8 @@ type Column struct {
 	ClientWritable bool
 	RelationTarget string
 	RelationMany   bool
+	FileID         string
+	FileProtected  bool
 }
 
 type Projection struct {

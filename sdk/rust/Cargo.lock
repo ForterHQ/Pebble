@@ -859,11 +859,13 @@ dependencies = [
  "pebble-core",
  "pebble-database",
  "pebble-functions",
+ "pebble-model",
  "pebble-sync",
  "pebble-transport",
  "pebble-users",
  "ring",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -910,6 +912,7 @@ dependencies = [
 name = "pebble-database"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "pebble-core",
  "ring",
  "rusqlite",
@@ -946,6 +949,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pebble-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pebble-sync"
 version = "0.1.0"
 dependencies = [
@@ -953,6 +964,7 @@ dependencies = [
  "bytes",
  "memchr",
  "pebble-database",
+ "pebble-model",
  "pebble-transport",
  "reqwest",
  "ring",

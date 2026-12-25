@@ -11,6 +11,13 @@ pub(super) const SCHEMA: &str = "
         id INTEGER PRIMARY KEY AUTOINCREMENT, payload BLOB NOT NULL,
         uploaded INTEGER NOT NULL DEFAULT 0, barrier INTEGER
     );
+    CREATE TABLE IF NOT EXISTS _pebble_dependencies(
+        tx INTEGER NOT NULL REFERENCES _pebble_replica_outbox(id) ON DELETE CASCADE,
+        parent INTEGER NOT NULL, PRIMARY KEY(tx,parent)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS _pebble_model_receipts(
+        tx INTEGER PRIMARY KEY, state TEXT NOT NULL
+    );
     CREATE INDEX IF NOT EXISTS _pebble_outbox_waiting ON _pebble_replica_outbox(uploaded,id);
     CREATE INDEX IF NOT EXISTS _pebble_outbox_barrier ON _pebble_replica_outbox(barrier);
     CREATE TABLE IF NOT EXISTS _pebble_replica_edits (
@@ -99,6 +106,8 @@ impl Replica {
                         row_id: row.get(0)?,
                         values: Some(Map::from_iter([(field.clone(), Value::Array(values))])),
                         previous: None,
+                        preconditions: Default::default(),
+            merge_relations: Vec::new(),
                         metadata: None,
                     });
                 }
@@ -108,6 +117,8 @@ impl Replica {
                     row_id: id,
                     values: None,
                     previous: None,
+                    preconditions: Default::default(),
+            merge_relations: Vec::new(),
                     metadata: None,
                 });
                 enqueue(tx, client_id, mutations)
@@ -132,13 +143,74 @@ impl Replica {
     }
 
     async fn flush_locked(&self, transport: &Transport) -> Result<Option<Counter>> {
-        while let Some((id, payload)) = self.next_upload().await? {
-            match transport.upload_bytes(payload).await {
+        // A temporarily unavailable object store must not stall unrelated rows.
+        use super::assets::AssetUpload;
+        let mut deferred = None;
+        let mut after = 0;
+        while let Some((id, payload)) = self.next_upload(after).await? {
+            after = id;
+            let uploaded = match self.upload_assets(transport, id).await {
+                Ok(AssetUpload::Cancelled) => continue,
+                Ok(AssetUpload::Unreadable(error)) => {
+                    self.reject(
+                        id,
+                        "ASSET_LOCAL_IO".into(),
+                        format!("本地附件无法读取：{error}"),
+                        "[]".into(),
+                    )
+                    .await?;
+                    continue;
+                }
+                Ok(AssetUpload::Ready) => {
+                    // The write may have been cancelled while staging a file.
+                    let exists = self
+                        .db
+                        .sync_transaction(move |tx| {
+                            tx.execute(
+                                "UPDATE _pebble_asset_local SET state='submitting' WHERE tx=?",
+                                [id],
+                            )?;
+                            Ok(tx.query_row(
+                                "SELECT EXISTS(SELECT 1 FROM _pebble_replica_outbox WHERE id=?)",
+                                [id],
+                                |r| r.get::<_, bool>(0),
+                            )?)
+                        })
+                        .await?;
+                    if !exists {
+                        continue;
+                    }
+                    transport.upload_bytes(payload).await
+                }
+                Err(ReplicaError::Service(
+                    error @ (ApiError::Network
+                    | ApiError::Timeout
+                    | ApiError::Http {
+                        status: 408 | 429 | 500..=599,
+                        ..
+                    }),
+                )) => {
+                    let message = error.to_string();
+                    self.db.sync_transaction(move|tx|{
+                        tx.execute("UPDATE _pebble_asset_local SET attempts=attempts+1,last_error=? WHERE tx=?",params![message,id])?;
+                        Ok(())
+                    }).await?;
+                    deferred = Some(error);
+                    continue;
+                }
+                Err(ReplicaError::Service(error)) => Err(error),
+                Err(error) => return Err(error),
+            };
+            match uploaded {
                 Ok(()) => {
                     self.db
                         .sync_transaction(move |tx| {
                             tx.execute(
                                 "UPDATE _pebble_replica_outbox SET uploaded=1 WHERE id=?",
+                                [id],
+                            )?;
+                            tx.execute(
+                                "UPDATE _pebble_asset_local SET state='committed' WHERE tx=?",
                                 [id],
                             )?;
                             Ok(())
@@ -161,6 +233,9 @@ impl Replica {
             Ok(db.query_row("SELECT MAX(id) FROM _pebble_replica_outbox WHERE uploaded=1 AND barrier IS NULL", [], |row| row.get(0))?)
         }).await?;
         let Some(maximum) = maximum else {
+            if let Some(error) = deferred {
+                return Err(error.into());
+            }
             return Ok(None);
         };
 
@@ -182,6 +257,9 @@ impl Replica {
             )?;
             retire_confirmed(tx, BTreeSet::new())
         }).await?;
+        if let Some(error) = deferred {
+            return Err(error.into());
+        }
         Ok(Some(accepted))
     }
 
@@ -250,6 +328,28 @@ impl Replica {
         Ok(failures)
     }
 
+    /// 批量获取待同步和失败的记录，精确查询单笔事务时还包含完成回执。
+    pub async fn model_status(&self, transaction: Option<i64>) -> Result<Vec<u8>> {
+        self.ensure_account()?;
+        let bytes = self.db.sync_read(move |db| {
+            let mut query = db.prepare("SELECT o.id,e.name,e.id,CASE
+                 WHEN o.uploaded THEN 'awaitingConfirmation'
+                 WHEN EXISTS(SELECT 1 FROM _pebble_dependencies d JOIN _pebble_replica_outbox p ON p.id=d.parent WHERE d.tx=o.id AND p.uploaded=0) THEN 'blocked'
+                 WHEN EXISTS(SELECT 1 FROM _pebble_asset_local a WHERE a.tx=o.id AND (sent>0 OR state='submitting')) THEN 'uploading'
+                 ELSE 'pending' END FROM _pebble_replica_outbox o JOIN _pebble_replica_edits e ON e.tx=o.id WHERE ?1 IS NULL OR o.id=?1
+                 UNION ALL SELECT f.tx,json_extract(m.value,'$.collection'),json_extract(m.value,'$.row_id'),
+                 CASE f.code WHEN 'FIELD_CONFLICT' THEN 'conflict' WHEN 'ASSET_CONFLICT' THEN 'conflict' WHEN 'DEPENDENCY_FAILED' THEN 'blocked' ELSE 'rejected' END
+                 FROM _pebble_replica_upload_failures f,json_each(CAST(f.payload AS TEXT),'$.mutations') m WHERE ?1 IS NULL OR f.tx=?1
+                 UNION ALL SELECT tx,'','',state FROM _pebble_model_receipts WHERE tx=?1 ORDER BY 1")?;
+            let rows = query.query_map([transaction], |r| Ok(serde_json::json!({
+                "transaction": r.get::<_,i64>(0)?, "table":r.get::<_,String>(1)?, "id":r.get::<_,String>(2)?, "state":r.get::<_,String>(3)?
+            })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            serde_json::to_vec(&rows).map_err(data_error)
+        }).await?;
+        self.ensure_account()?;
+        Ok(bytes)
+    }
+
     pub async fn pending_transactions(&self) -> Result<Vec<i64>> {
         self.ensure_account()?;
         Ok(self
@@ -290,11 +390,21 @@ impl Replica {
         Ok(result)
     }
 
-    async fn next_upload(&self) -> crate::Result<Option<(i64, Vec<u8>)>> {
-        self.db.sync_read(|db| {
+    async fn next_upload(&self, after: i64) -> crate::Result<Option<(i64, Vec<u8>)>> {
+        self.db.sync_read(move |db| {
             Ok(db.query_row(
-                "SELECT id,payload FROM _pebble_replica_outbox WHERE uploaded=0 ORDER BY id LIMIT 1",
-                [], |row| Ok((row.get(0)?, row.get(1)?)),
+                "SELECT o.id,o.payload FROM _pebble_replica_outbox o
+                 WHERE o.uploaded=0 AND o.id>? AND NOT EXISTS (
+                    SELECT 1 FROM _pebble_dependencies d
+                    JOIN _pebble_replica_outbox parent ON parent.id=d.parent
+                    WHERE d.tx=o.id AND parent.uploaded=0)
+                 AND NOT EXISTS (
+                    SELECT 1 FROM _pebble_replica_edits e
+                    JOIN _pebble_replica_edits prior ON prior.name=e.name AND prior.id=e.id AND prior.tx<e.tx
+                    JOIN _pebble_replica_outbox pending ON pending.id=prior.tx AND pending.uploaded=0
+                    WHERE e.tx=o.id)
+                 ORDER BY o.id LIMIT 1",
+                [after], |row| Ok((row.get(0)?, row.get(1)?)),
             ).optional()?)
         }).await
     }
@@ -307,12 +417,25 @@ impl Replica {
         fields: String,
     ) -> crate::Result<()> {
         self.db.tracked_sync_transaction(VISIBLE_CHANGES, move |tx| {
-            let touched = keys(tx, "SELECT name,id FROM _pebble_replica_edits WHERE tx=?", [id])?;
+            let mut touched = keys(tx, "SELECT name,id FROM _pebble_replica_edits WHERE tx=?", [id])?;
+            if touched.is_empty() { return Ok(()); }
             tx.execute(
                 "INSERT OR IGNORE INTO _pebble_replica_upload_failures SELECT id,?2,?3,payload FROM _pebble_replica_outbox WHERE id=?1",
                 params![id,code,message],
             )?;
             tx.execute("INSERT OR REPLACE INTO _pebble_replica_failure_fields VALUES(?,?)", params![id,fields])?;
+            tx.execute("UPDATE _pebble_asset_local SET state='failed',last_error=? WHERE tx=?",params![message,id])?;
+            let children = tx.prepare("WITH RECURSIVE descendants(id) AS (
+                SELECT ?1 UNION SELECT d.tx FROM _pebble_dependencies d JOIN descendants ON d.parent=descendants.id)
+                SELECT id FROM descendants WHERE id!=?1")?.query_map([id], |r| r.get::<_,i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for child in children {
+                touched.extend(keys(tx, "SELECT name,id FROM _pebble_replica_edits WHERE tx=?", [child])?);
+                let message = format!("依赖事务 {id} 未提交，请先解决该事务");
+                tx.execute("INSERT OR IGNORE INTO _pebble_replica_upload_failures SELECT id,'DEPENDENCY_FAILED',?2,payload FROM _pebble_replica_outbox WHERE id=?1",params![child,message])?;
+                tx.execute("UPDATE _pebble_asset_local SET state='failed',last_error=? WHERE tx=?",params![message,child])?;
+                tx.execute("DELETE FROM _pebble_replica_outbox WHERE id=?", [child])?;
+            }
             tx.execute("DELETE FROM _pebble_replica_outbox WHERE id=?", [id])?;
             update_overlay(tx, touched)
         }).await
@@ -341,6 +464,17 @@ pub(super) fn enqueue(
         })
     {
         return Err(Error::InvalidArgument("Invalid sync mutations".into()));
+    }
+    if let [edit] = mutations.as_slice() {
+        if matches!(edit.action, Action::Delete)
+            && super::assets::cancel_unsubmitted_insert(tx, &edit.collection, &edit.row_id)?
+        {
+            update_overlay(
+                tx,
+                BTreeSet::from([(edit.collection.clone(), edit.row_id.clone())]),
+            )?;
+            return Ok(Counter(0));
+        }
     }
     let id: i64 = tx.query_row(
         "INSERT INTO _pebble_replica_outbox(payload) VALUES (x'') RETURNING id",
@@ -398,6 +532,13 @@ pub(super) fn store_batch(
         ])?;
         touched.insert((mutation.collection, mutation.row_id));
     }
+    tx.execute(
+        "INSERT OR IGNORE INTO _pebble_dependencies
+        SELECT ?1, prior.tx FROM _pebble_replica_edits e
+        JOIN _pebble_replica_edits prior ON prior.name=e.name AND prior.id=e.id AND prior.tx<e.tx
+        JOIN _pebble_replica_outbox o ON o.id=prior.tx WHERE e.tx=?1 AND o.uploaded=0",
+        [id],
+    )?;
     update_overlay(tx, touched)?;
     Ok(())
 }
@@ -419,6 +560,8 @@ fn retire_confirmed(tx: &Transaction<'_>, mut affected: BTreeSet<RowKey>) -> cra
     affected.extend(keys(tx, &format!(
         "SELECT edit.name,edit.id FROM _pebble_replica_edits edit JOIN _pebble_replica_outbox upload ON edit.tx=upload.id WHERE {PUBLISHED}"
     ), [])?);
+    tx.execute(&format!("UPDATE _pebble_asset_local SET state='confirmed' WHERE tx IN (SELECT id FROM _pebble_replica_outbox WHERE {PUBLISHED})"),[])?;
+    tx.execute(&format!("INSERT OR REPLACE INTO _pebble_model_receipts SELECT id,'synced' FROM _pebble_replica_outbox WHERE {PUBLISHED}"),[])?;
     tx.execute(
         &format!("DELETE FROM _pebble_replica_outbox WHERE {PUBLISHED}"),
         [],

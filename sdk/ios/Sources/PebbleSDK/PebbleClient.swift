@@ -8,6 +8,7 @@ public final class PebbleClient {
     public let database: Database
     public let localStore: LocalStore
     public let sync: SyncClient
+    public let assets: AssetClient
     public let functions: FunctionsClient
     public let users: UsersClient
     private let account: AccountView
@@ -50,20 +51,37 @@ public final class PebbleClient {
     }
 
     /// 同步数据库的表、字段及索引定义。
-    public struct DatabaseConfiguration: Sendable {
+    public struct DatabaseConfiguration: @unchecked Sendable {
         let schema: Schema
 
         /// 设置 App 随包发布的同步 Schema。
-        public init(schema: Schema) { self.schema = schema }
+        let models: [any PebbleEntity.Type]
+        init(schema: Schema) { self.schema = schema; self.models = [] }
+        /// 从已生成的模型加载字段、索引与关联。
+        public init(models: [any PebbleEntity.Type]) {
+            self.models = models
+            self.schema = Schema(manifest: Data())
+        }
     }
 
     /// 设备共享和当前账号各自的本地数据库定义。
-    public struct LocalStoreConfiguration: Sendable {
+    public struct LocalStoreConfiguration: @unchecked Sendable {
         let deviceSchema: LocalSchema
         let accountSchema: LocalSchema
 
         /// 声明两类本地表。
-        public init(deviceSchema: LocalSchema = .init(), accountSchema: LocalSchema = .init()) {
+        let deviceModels: [any PebbleEntity.Type]
+        let accountModels: [any PebbleEntity.Type]
+        /// 注册设备共享模型和账号私有模型。
+        public init(deviceModels: [any PebbleEntity.Type] = [], accountModels: [any PebbleEntity.Type] = []) {
+            self.deviceModels = deviceModels
+            self.accountModels = accountModels
+            self.deviceSchema = .init()
+            self.accountSchema = .init()
+        }
+        init(deviceSchema: LocalSchema = .init(), accountSchema: LocalSchema) {
+            self.deviceModels = []
+            self.accountModels = []
             self.deviceSchema = deviceSchema
             self.accountSchema = accountSchema
         }
@@ -114,7 +132,14 @@ public final class PebbleClient {
         guard options.storage.directory.isFileURL else {
             throw PebbleError.invalidArgument("数据库根目录必须是本地目录")
         }
-        let schema = try (options.database?.schema ?? Schema(tables: [])).prepared()
+        let synced = options.database?.models ?? []
+        let local = options.localStore
+        let groups = [synced, local.deviceModels, local.accountModels]
+        for (index, models) in groups.enumerated() {
+            try Database.validateSchema(models, synced: index == 0)
+        }
+        let schema = try (options.database?.schema.manifest.isEmpty == false
+            ? options.database!.schema : Schema(tables: synced.map { $0.modelSchema.syncTable })).prepared()
         let endpoint = options.url
         let namespace = fileKey(endpoint.absoluteString + "|" + options.environment.rawValue)
         let root = options.storage.directory.appending(path: "Pebble", directoryHint: .isDirectory)
@@ -132,11 +157,14 @@ public final class PebbleClient {
         let account = AccountView(endpoint: endpoint)
         let auth = AuthClient(native: native, account: account, authorization: options.authorization,
                               notificationLanguage: options.notificationLanguage)
-        let local = options.localStore
         let storage = RowStorage(auth: auth,
-                                 deviceSchema: local.deviceSchema, accountSchema: local.accountSchema)
+            deviceSchema: local.deviceModels.isEmpty ? local.deviceSchema : .init(tables: local.deviceModels.map { $0.modelSchema.localTable }),
+            accountSchema: local.accountModels.isEmpty ? local.accountSchema : .init(tables: local.accountModels.map { $0.modelSchema.localTable }))
         let client = PebbleClient(endpoint: endpoint, native: native, auth: auth, account: account, storage: storage)
         do {
+            for (db, models) in zip([client.database, client.localStore.device, client.localStore.account], groups) {
+                db.models = Dictionary(uniqueKeysWithValues: models.map { ($0.tableName, $0) })
+            }
             try await storage.openDevice()
             await auth.updateSession()
             try await auth.setForeground(true)
@@ -154,13 +182,16 @@ public final class PebbleClient {
         self.storage = storage
         database = Database(storage: storage, identity: account, kind: .synced)
         localStore = LocalStore(storage: storage, identity: account)
-        sync = SyncClient(auth: auth, database: DatabaseClient(auth: auth))
+        let databaseClient = DatabaseClient(auth: auth)
+        sync = SyncClient(auth: auth, database: databaseClient)
+        assets = AssetClient(database: databaseClient)
         functions = FunctionsClient(auth: auth)
         let users = UsersClient(account: account, native: native, endpoint: endpoint)
         self.users = users
         let status = sync.status
-        let databaseClient = sync.database
-        account.didChangeGeneration = { [weak users, weak storage, weak account] retired in
+        account.didChangeGeneration = { [weak users, weak storage, weak account, weak database, weak accountStore = localStore.account] retired in
+            database?.invalidate()
+            accountStore?.invalidate()
             status.follow(account?.generation == nil ? nil : databaseClient)
             users?.invalidate()
             if let retired { Task { await storage?.invalidateAccount(generation: retired) } }
@@ -181,6 +212,10 @@ public final class PebbleClient {
         guard !closed else { return }
         closed = true
         lifecycle = nil
+        for db in [database, localStore.device, localStore.account] {
+            db.closed = true
+            db.invalidate()
+        }
         sync.status.stop()
         users.close()
         await auth.close()

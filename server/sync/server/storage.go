@@ -40,6 +40,10 @@ func (s *Store) Init(ctx context.Context) error {
 	}
 	defer tx.Rollback()
 	for _, statement := range []string{
+		assetDDL,
+		"CREATE INDEX IF NOT EXISTS _pebble_assets_record ON _pebble_assets(collection_id,record_id,status)",
+		"CREATE INDEX IF NOT EXISTS _pebble_assets_due ON _pebble_assets(due)",
+		"CREATE INDEX IF NOT EXISTS _pebble_assets_owner ON _pebble_assets(owner,status)",
 		`CREATE TABLE IF NOT EXISTS _pebble_sync_state (id INTEGER PRIMARY KEY CHECK(id=1), last_op INTEGER NOT NULL)`,
 		`INSERT INTO _pebble_sync_state VALUES (1,0) ON CONFLICT DO NOTHING`,
 		`CREATE TABLE IF NOT EXISTS _pebble_sync_buckets (name TEXT PRIMARY KEY, source_head INTEGER NOT NULL, checksum INTEGER NOT NULL DEFAULT 0, count INTEGER NOT NULL DEFAULT 0)`,
@@ -196,6 +200,11 @@ func (s *Store) publishConfigReplica(ctx context.Context, previous, target repli
 			return err
 		}
 		if err := publishParameters(ctx, tx, change.lookups, &last); err != nil {
+			return err
+		}
+	}
+	for _, id := range batch.assetUpdates {
+		if err := refreshAssetMembers(ctx, tx, id, target.head, &last); err != nil {
 			return err
 		}
 	}
@@ -376,6 +385,16 @@ func publishBucket(ctx context.Context, tx *sql.Tx, name string, head int64, row
 	for _, r := range rows {
 		if r.Data == "" {
 			continue
+		}
+		if r.Table == assetTable {
+			var previousData string
+			err := tx.QueryRowContext(ctx, "SELECT data FROM _pebble_sync_operations WHERE bucket=? AND object_type=? AND object_id=? AND subkey=? AND kind IN ('PUT','REMOVE') ORDER BY op_id DESC LIMIT 1", name, r.Table, r.ID, r.Subkey).Scan(&previousData)
+			if err == nil && previousData == r.Data {
+				continue
+			}
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 		}
 		if err := appendOperation(syncproto.Operation{Kind: "PUT", Table: r.Table, RowID: r.ID, Subkey: r.Subkey, Data: r.Data, Checksum: syncproto.PutChecksum(r.Table, r.ID, r.Data)}); err != nil {
 			return err

@@ -10,6 +10,7 @@
 | `pebble-core` | 设备 ID、安装代次、平台存储契约和凭证封装 |
 | `pebble-transport` | HTTP、请求签名、会话刷新、事件流与错误解析 |
 | `pebble-auth` | 登录注册、验证码、OAuth、资料与密码操作 |
+| `pebble-model` | 模型契约、字段谓词、变更集和冲突基线 |
 | `pebble-database` | SQLite、查询编译、事务、本地 Schema 和观察 |
 | `pebble-sync` | 投影和关联校验、同步流、离线队列、上传及检查点 |
 | `pebble-users` | 用户资料与持续观察 |
@@ -45,20 +46,30 @@ client.flush_session().await?;
 
 ## 数据与同步
 
+在后台下载 `models.rs`，或用 `pebble models generate --language rust --schema pebble.schema.json -o models.rs` 生成。应用需要依赖 `pebble`、开启 derive 的 `serde` 以及 `serde_json`。在 `Options.schema` 中传入从同一个清单反序列化的 `sync::Schema`。
+
 ```rust
 use pebble::Direction;
+use models::Note;
 
-let rows = client.database().from("todos")
-    .select("id,title,project(*)")
-    .eq("done", false)
-    .order("title", Direction::Asc)
+let db = client.database();
+let note = db.insert(&Note {
+    field_title: Some("整理资料".into()),
+    field_done: Some(false),
+    ..Default::default()
+}).await?;
+let open = db.from::<Note>()
+    .filter(Note::FIELD_DONE.eq(false))
+    .order(Note::FIELD_TITLE, Direction::Asc)
     .limit(20)
-    .execute().await?;
+    .fetch().await?;
+let updated = db.update(&note, |next| next.field_done = Some(true)).await?;
+let receipt = db.delete(&updated).await?;
 ```
 
-同步表通过初始化时的 `sync::Schema` 声明。Rust 在打开时校验表、列、索引与关联，查询和观察共享关联字段清单。`database().query` 执行参数化 SQL，`database().transaction` 在同一事务中提交多步操作。业务记录和上传队列一起提交。切换账号时旧查询失效。
+`get::<Note>(id)` 返回可选值，`insert_many` 原子新增一批记录，`transaction` 支持跨表组合 `insert`、`update` 和 `delete`。更新只检查发生变化的字段。`from::<Note>().watch().await?` 创建订阅，`next().await?` 返回初始列表和已提交的快照，`cancel()` 结束观察。数据、离线队列和事务依赖一同提交。账号切换后旧查询失效。
 
-`local_store().device(schema)` 打开设备共享库，`local_store().account(generation, schema)` 打开指定登录代次的账号库。两个库独立迁移。`set_sync_enabled` 设置同步开关，`set_streams` 修改订阅，`synchronize_with_report` 等待检查点并返回确认和拒绝的事务编号。
+`local_store().device(schema)` 打开设备共享库，`local_store().account(generation, schema)` 打开指定登录代次的账号库。两个库独立迁移，通过 `ModelDatabase::local(&db)` 获取模型操作入口。`set_sync_enabled` 设置同步开关，`set_streams` 修改订阅，`synchronize_with_report` 等待检查点并返回确认和拒绝的事务编号。
 
 `users().get` 读取公开资料，`users().watch` 订阅当前账号可见的用户信息。`functions().list` 和 `functions().invoke` 列出并调用云方法。
 

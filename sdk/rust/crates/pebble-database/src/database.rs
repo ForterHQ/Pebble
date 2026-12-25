@@ -158,9 +158,8 @@ impl Database {
         let version = schema.version;
         let migrations = schema.migrations.clone();
         let statements = schema.statements()?;
-        let signature =
-            serde_json::to_string(&statements.iter().map(|step| &step.sql).collect::<Vec<_>>())
-                .map_err(|e| Error::InvalidArgument(e.to_string()))?;
+        let signature = serde_json::to_string(&schema.tables)
+            .map_err(|e| Error::InvalidArgument(e.to_string()))?;
         self.sync_transaction(move |tx| {
             use rusqlite::OptionalExtension;
             tx.execute_batch("CREATE TABLE IF NOT EXISTS _pebble_local_schema (
@@ -169,10 +168,15 @@ impl Database {
             let prior = tx.query_row("SELECT version,signature FROM _pebble_local_schema WHERE singleton=1", [],
                 |row| Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?))).optional()?;
             if let Some((old, old_signature)) = prior {
-                if version < old || version == old && signature != old_signature {
+                if version < old {
                     return Err(Error::InvalidArgument("本地 Schema 版本不匹配，请提高版本并声明逐版迁移".into()));
                 }
-                if version == old { return Ok(()); }
+                if version == old {
+                    if signature == old_signature { return Ok(()); }
+                    let tables: Vec<crate::query::LocalTable> = serde_json::from_str(&old_signature)
+                        .map_err(|_|Error::UnsupportedFormat)?;
+                    schema.evolve(tx,&tables)?;
+                }
                 let token = CancellationToken::new();
                 for next in (old + 1)..=version {
                     let steps = migrations.iter().find(|migration| migration.to == next)
@@ -181,6 +185,7 @@ impl Database {
                 }
             }
             for statement in statements { tx.execute(&statement.sql, [])?; }
+            schema.install_relations(tx)?;
             tx.execute("INSERT OR REPLACE INTO _pebble_local_schema VALUES(1,?,?)", (version, signature))?;
             Ok(())
         }).await
@@ -394,6 +399,7 @@ impl Engine {
         configure_owner(&mut writer, owner)?;
         writer.pragma_update(None, "journal_mode", "WAL")?;
         writer.pragma_update(None, "foreign_keys", true)?;
+        writer.pragma_update(None, "recursive_triggers", true)?;
 
         let readers = (0..READERS)
             .map(|_| {
@@ -614,16 +620,11 @@ pub fn run_statements(
                         "use separate entries for multiple SQL statements".into(),
                     ));
                 }
-                let columns = statement
-                    .column_names()
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>();
                 let mut rows = statement.query(rusqlite::params_from_iter(&input.arguments))?;
                 let mut result = Vec::new();
                 while let Some(row) = rows.next()? {
                     result.push(
-                        (0..columns.len())
+                        (0..row.as_ref().column_count())
                             .map(|index| match row.get_ref(index)? {
                                 ValueRef::Null => Ok(Value::Null),
                                 ValueRef::Integer(value) => Ok(Value::Integer(value)),
@@ -636,6 +637,13 @@ pub fn run_statements(
                             .collect::<Result<Vec<_>>>()?,
                     );
                 }
+                // SQLite may recompile SELECT * on the first step after a schema change.
+                drop(rows);
+                let columns = statement
+                    .column_names()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
                 Ok(RowSet {
                     columns,
                     rows: result,

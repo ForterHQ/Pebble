@@ -106,6 +106,7 @@ func Bind(e *core.ServeEvent, authentication *auth.Service, input []byte) error 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var workers sync.WaitGroup
+	bindAssets(ctx, &workers, e, authentication, &store)
 	wakeRecord := func(e *core.RecordEvent) error {
 		if syncCollection(e.Record.Collection()) {
 			store.notifySource()
@@ -295,6 +296,18 @@ func syncCollection(col *core.Collection) bool {
 		!strings.HasPrefix(col.Name, "_") && !strings.HasPrefix(col.Name, "sync_")
 }
 
+func (s *Store) uploadPlan(app core.App) (*streams.Plan, error) {
+	var config syncConfig
+	err := app.DB().NewQuery("SELECT id,status,digest,content,rule_mapping FROM _pebble_sync_sync_configs WHERE status IN ('ACTIVE','ERRORED')").One(&config)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, rejectedUpload("SYNC_DISABLED", "当前环境尚未启用同步")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.planForConfig(config, active)
+}
+
 func (s *Store) uploadCRUD(app core.App, info *core.RequestInfo, batch syncproto.Upload) error {
 	return app.RunInTransaction(func(tx core.App) error {
 		values := dbx.Params{"principal": principal(info), "client": batch.ClientID, "tx": batch.TxID, "digest": digest(batch.Entries)}
@@ -320,15 +333,7 @@ func (s *Store) uploadCRUD(app core.App, info *core.RequestInfo, batch syncproto
 			}
 			return nil
 		}
-		var config syncConfig
-		err = tx.DB().NewQuery("SELECT id,status,digest,content,rule_mapping FROM _pebble_sync_sync_configs WHERE status IN ('ACTIVE','ERRORED')").One(&config)
-		if errors.Is(err, sql.ErrNoRows) {
-			return rejectedUpload("SYNC_DISABLED", "当前环境尚未启用同步")
-		}
-		if err != nil {
-			return err
-		}
-		plan, err := s.planForConfig(config, active)
+		plan, err := s.uploadPlan(tx)
 		if err != nil {
 			return err
 		}
@@ -495,8 +500,35 @@ func applyCRUD(app core.App, info *core.RequestInfo, entry syncproto.Entry) erro
 	} else if rule == nil && !info.HasSuperuserAuth() {
 		return rejectedUpload("FORBIDDEN", "集合规则拒绝创建")
 	}
+	if len(entry.MergeRelations) > 0 {
+		if create || entry.Op != "UPDATE" {
+			return rejectedUpload("INVALID_FIELD", "只有更新操作可以合并关联")
+		}
+		if err := mergeRelations(r, entry, data); err != nil {
+			return err
+		}
+	}
+	if !create && len(entry.Preconditions) > 0 {
+		if err := checkModelFields(r, entry, data); err != nil {
+			return err
+		}
+	}
 	if entry.Op == "DELETE" {
 		return app.Delete(r)
+	}
+	if err := prepareAssets(app, r, info.Auth.Id, data, entry.Old); err != nil {
+		return err
+	}
+	// Append/remove resolves against the latest list. A rule on the body must
+	// also allow that resolved value, even if the client sent a stale list.
+	if !create && (len(entry.Old) > 0 || len(entry.MergeRelations) > 0) && rule != nil && strings.Contains(*rule, "@request.body") {
+		allowed, err := app.CanAccessRecord(r, &req, rule)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return rejectedUpload("FORBIDDEN", "集合规则拒绝修改")
+		}
 	}
 	form := forms.NewRecordUpsert(app, r)
 	form.Load(data)
@@ -527,4 +559,106 @@ func applyCRUD(app core.App, info *core.RequestInfo, entry syncproto.Entry) erro
 		}
 	}
 	return nil
+}
+
+// Use the same field normalization for the baseline, current record and edit.
+// This also compares writes made through the dashboard, REST and cloud methods.
+// 对显式的追加和移除操作按集合差合并，整列替换仍走字段版本校验。
+func mergeRelations(record *core.Record, entry syncproto.Entry, data map[string]any) error {
+	for _, name := range entry.MergeRelations {
+		field, ok := record.Collection().Fields.GetByName(name).(*core.RelationField)
+		raw, hasBase := entry.Preconditions[name]
+		desired, hasValue := data[name].([]string)
+		if !ok || !field.IsMultiple() || !hasBase || !hasValue {
+			return rejectedUpload("INVALID_FIELD", "无效的多关联修改："+name)
+		}
+		original, err := decodeUploadField(field, raw)
+		base, ok := original.([]string)
+		if err != nil || !ok {
+			return rejectedUpload("INVALID_FIELD", "无效的多关联版本："+name)
+		}
+		retained := make(map[string]bool, len(desired))
+		for _, id := range desired {
+			retained[id] = true
+		}
+		existed := make(map[string]bool, len(base))
+		for _, id := range base {
+			existed[id] = true
+		}
+		current := record.GetStringSlice(name)
+		seen := make(map[string]bool, len(current))
+		merged := make([]string, 0, len(current))
+		for _, id := range current {
+			if !existed[id] || retained[id] {
+				seen[id] = true
+				merged = append(merged, id)
+			}
+		}
+		for _, id := range desired {
+			if !existed[id] && !seen[id] {
+				merged = append(merged, id)
+				seen[id] = true
+			}
+		}
+		data[name] = merged
+		delete(entry.Preconditions, name)
+	}
+	return nil
+}
+
+func checkModelFields(record *core.Record, entry syncproto.Entry, data map[string]any) error {
+	var conflicts []mutationIssue
+	for name, raw := range entry.Preconditions {
+		field := record.Collection().Fields.GetByName(name)
+		next, changing := data[name]
+		if field == nil || field.GetHidden() || field.Type() == "password" || field.Type() == "file" || (!changing && entry.Op != "DELETE") {
+			return rejectedUpload("INVALID_FIELD", "无效的字段版本："+name)
+		}
+		base, err := decodeUploadField(field, raw)
+		if err != nil {
+			return rejectedUpload("INVALID_FIELD", "无法解析字段版本："+name)
+		}
+		current := record.GetRaw(name)
+		if sameModelValue(field, record, current, base) || (changing && sameModelValue(field, record, current, next)) {
+			continue
+		}
+		conflicts = append(conflicts, mutationIssue{Path: "values." + name, Code: "FIELD_CONFLICT", Message: "该字段已修改，请重新加载后合并"})
+	}
+	if len(conflicts) == 0 {
+		return nil
+	}
+	sort.Slice(conflicts, func(i, j int) bool { return conflicts[i].Path < conflicts[j].Path })
+	return &MutationError{Code: "FIELD_CONFLICT", Message: "其他操作已修改同一字段", Fields: conflicts}
+}
+
+func sameModelValue(field core.Field, record *core.Record, current, candidate any) bool {
+	next, err := field.PrepareValue(record, candidate)
+	if err != nil {
+		return false
+	}
+	a, err := json.Marshal(current)
+	if err != nil {
+		return false
+	}
+	b, err := json.Marshal(next)
+	if err != nil {
+		return false
+	}
+	if bytes.Equal(a, b) {
+		return true
+	}
+	if field.Type() != core.FieldTypeJSON && field.Type() != core.FieldTypeGeoPoint {
+		return false
+	}
+	normalize := func(raw []byte) []byte {
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.UseNumber()
+		var value any
+		if d.Decode(&value) != nil {
+			return raw
+		}
+		result, _ := json.Marshal(value)
+		return result
+	}
+	return bytes.Equal(normalize(a), normalize(b))
 }

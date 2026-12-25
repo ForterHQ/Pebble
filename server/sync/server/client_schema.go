@@ -3,6 +3,7 @@ package syncserver
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 )
 
 type clientSchema struct {
+	Version   int64            `json:"version,omitempty"`
+	Digest    string           `json:"digest,omitempty"`
 	Tables    []clientTable    `json:"tables"`
 	Relations []clientRelation `json:"relations,omitempty"`
 	// Local indexes are managed by the SDK.
@@ -33,18 +36,20 @@ type clientRelation struct {
 }
 
 type clientTable struct {
+	ID        string         `json:"id,omitempty"`
 	Name      string         `json:"name"`
 	LocalOnly bool           `json:"local_only,omitempty"`
 	Columns   []clientColumn `json:"columns"`
 }
 
 type clientColumn struct {
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	LogicalType string `json:"logical_type"`
-	Writable    *bool  `json:"writable"`
-	Required    *bool  `json:"required,omitempty"`
-	Default     any    `json:"default,omitempty"`
+	Field       *modelField `json:"field,omitempty"`
+	Name        string      `json:"name"`
+	Type        string      `json:"type"`
+	LogicalType string      `json:"logical_type"`
+	Writable    *bool       `json:"writable"`
+	Required    *bool       `json:"required,omitempty"`
+	Default     any         `json:"default,omitempty"`
 }
 
 func projectedClientColumns(ctx context.Context, tx *sql.Tx, plan *streams.Plan) (map[string]map[string][]streams.Column, error) {
@@ -179,14 +184,28 @@ func (s *Store) getClientSchema(re *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	manifest := clientSchema{Tables: make([]clientTable, 0, len(outputs))}
+	manifest := clientSchema{Version: config.ID, Digest: config.Digest, Tables: make([]clientTable, 0, len(outputs))}
 	for name, fields := range outputs {
 		if _, ok := fields["id"]; !ok {
 			continue
 		}
 		table := clientTable{Name: name, Columns: []clientColumn{}}
+		var raw string
+		specs := map[string]*modelField{}
+		err := tx.QueryRowContext(ctx, "SELECT id,fields FROM _collections WHERE name=?", name).Scan(&table.ID, &raw)
+		if err == nil {
+			var columns []*modelField
+			if err := json.Unmarshal([]byte(raw), &columns); err != nil {
+				return err
+			}
+			for _, column := range columns {
+				specs[column.Name] = column
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		for field, candidates := range fields {
-			if field == "id" {
+			if field == "id" || len(candidates) != len(fields["id"]) {
 				continue
 			}
 			kind, logicalType := "", ""
@@ -206,7 +225,17 @@ func (s *Store) getClientSchema(re *core.RequestEvent) error {
 			if kind == "" || kind == "blob" || kind == "numeric" {
 				continue
 			}
-			table.Columns = append(table.Columns, clientColumn{Name: field, Type: kind, LogicalType: logicalType, Writable: &writable})
+			spec := specs[field]
+			if spec != nil && (spec.Hidden || spec.Type == "password") {
+				continue
+			}
+			c := clientColumn{Name: field, Type: kind, LogicalType: logicalType, Writable: &writable, Field: spec}
+			if spec != nil {
+				required := spec.Required && writable
+				c.Required = &required
+				c.Default = spec.Default
+			}
+			table.Columns = append(table.Columns, c)
 			if logicalType == "relation" || logicalType == "relation_array" {
 				targetID := candidates[0].RelationTarget
 				for _, candidate := range candidates[1:] {
@@ -239,5 +268,12 @@ func (s *Store) getClientSchema(re *core.RequestEvent) error {
 		}
 		return manifest.Relations[i].Name < manifest.Relations[j].Name
 	})
+	if language := re.Request.URL.Query().Get("language"); language != "" {
+		source, filename, err := generateModels(manifest, language)
+		if err != nil {
+			return configError(re, http.StatusUnprocessableEntity, "MODEL_GENERATION_FAILED", err.Error(), "")
+		}
+		return re.JSON(http.StatusOK, map[string]any{"filename": filename, "source": source, "schema": manifest})
+	}
 	return re.JSON(http.StatusOK, manifest)
 }

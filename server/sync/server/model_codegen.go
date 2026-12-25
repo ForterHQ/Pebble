@@ -1,0 +1,393 @@
+package syncserver
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// Only metadata used by client-side fields is exported.
+type modelField struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Type          string   `json:"type"`
+	Required      bool     `json:"required"`
+	Hidden        bool     `json:"hidden,omitempty"`
+	OnlyInt       bool     `json:"onlyInt,omitempty"`
+	Min           any      `json:"min,omitempty"`
+	Max           any      `json:"max,omitempty"`
+	MaxSize       int64    `json:"maxSize,omitempty"`
+	MimeTypes     []string `json:"mimeTypes,omitempty"`
+	MinSelect     int      `json:"minSelect,omitempty"`
+	MaxSelect     int      `json:"maxSelect,omitempty"`
+	CascadeDelete bool     `json:"cascadeDelete,omitempty"`
+	Protected     bool     `json:"protected,omitempty"`
+	Default       any      `json:"default,omitempty"`
+	Options       []struct {
+		Code   any    `json:"code"`
+		Note   string `json:"note"`
+		Symbol string `json:"symbol,omitempty"`
+	} `json:"options,omitempty"`
+}
+
+var modelIdentifier = regexp.MustCompile("^[a-zA-Z][a-zA-Z0-9_]*$")
+
+// 属性名还要用于草稿和构造参数，不能遮蔽宏提供的成员。
+func swiftProperty(name string) string {
+	const reserved = " associatedtype class deinit enum extension fileprivate func import init inout internal let open operator private precedencegroup protocol public rethrows static struct subscript typealias var break case catch continue default defer do else fallthrough for guard if in repeat return throw switch where while as Any false is nil self Self super throws true try actor async await some any new fields state syncState isValid isDeleted tableName modelSchema edit snapshot description hashValue isNew changedFields hasChanges validationErrors reset validate link append remove replace relationState Draft Snapshot Fields "
+	if strings.Contains(reserved, " "+name+" ") {
+		return name + "Value"
+	}
+	return name
+}
+
+func modelName(name string) string {
+	words := strings.FieldsFunc(name, func(r rune) bool { return r == '_' })
+	var result string
+	for _, word := range words {
+		result += strings.ToUpper(word[:1]) + word[1:]
+	}
+	return result
+}
+
+func literal(text string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range text {
+		switch r {
+		case '"', '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case '\n':
+			b.WriteString("\\n")
+		case '\r':
+			b.WriteString("\\r")
+		case '\t':
+			b.WriteString("\\t")
+		default:
+			if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+				fmt.Fprintf(&b, "\\u{%x}", r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// GenerateModels is shared by the CLI and the authenticated admin preview.
+func GenerateModels(raw []byte, language string) (string, error) {
+	var schema clientSchema
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		return "", err
+	}
+	source, _, err := generateModels(schema, language)
+	return source, err
+}
+
+func generateModels(schema clientSchema, language string) (string, string, error) {
+	var out strings.Builder
+	var filename string
+	switch language {
+	case "swift":
+		filename = "AppModels.swift"
+		out.WriteString("// Pebble 自动生成。业务逻辑请写在独立 extension 中。\nimport Foundation\nimport PebbleSDK\n\n")
+	case "rust":
+		filename = "models.rs"
+		out.WriteString("// Pebble 自动生成。业务逻辑请写在独立 impl 中。\nuse pebble::{Model, Field};\nuse serde::{Serialize, Deserialize};\n\n")
+	default:
+		return "", "", fmt.Errorf("请选择 swift 或 rust")
+	}
+	names := map[string]string{}
+	used := map[string]bool{}
+	for _, t := range schema.Tables {
+		if !modelIdentifier.MatchString(t.Name) {
+			return "", "", fmt.Errorf("模型表名无效 %q", t.Name)
+		}
+		name := modelName(t.Name)
+		switch {
+		case strings.HasSuffix(name, "ies") && len(name) > 4:
+			name = strings.TrimSuffix(name, "ies") + "y"
+		case strings.HasSuffix(name, "sses"), strings.HasSuffix(name, "xes"), strings.HasSuffix(strings.ToLower(name), "statuses"):
+			name = strings.TrimSuffix(name, "es")
+		case strings.HasSuffix(name, "s") && !strings.HasSuffix(name, "ss") && !strings.HasSuffix(name, "us") && !strings.HasSuffix(name, "is") && len(name) > 1:
+			name = strings.TrimSuffix(name, "s")
+		}
+		if strings.Contains(" AppModels String Double Int Int64 Date URL Data Bool Field Model Self Value GeoPoint PebbleFile ModelSchema QueryField RelationField ModelDraft ModelRecord Database PebbleEntity PebbleModel Draft Snapshot Fields Sendable Codable Equatable Decoder Encoder Option Vec Serialize Deserialize ", " "+name+" ") {
+			name += "Record"
+		}
+		if used[name] {
+			return "", "", fmt.Errorf("模型名冲突 %s", name)
+		}
+		used[name] = true
+		names[t.Name] = name
+	}
+	targets := map[string]string{}
+	for _, r := range schema.Relations {
+		targets[r.Source+"."+r.Field] = names[r.Target]
+	}
+	models := []string{}
+	for _, t := range schema.Tables {
+		name := names[t.Name]
+		if language == "rust" {
+			writeRustModel(&out, t, name)
+			continue
+		}
+		var props strings.Builder
+		seen := map[string]bool{}
+		for _, c := range t.Columns {
+			if targets[t.Name+"."+c.Name] == "" && c.LogicalType != "file" && c.LogicalType != "file_array" {
+				continue
+			}
+			base := swiftProperty(c.Name)
+			key := base + "ID"
+			if strings.HasSuffix(c.LogicalType, "_array") {
+				key = strings.TrimSuffix(base, "s") + "IDs"
+			}
+			if seen[key] {
+				return "", "", fmt.Errorf("关联主键名称冲突 %s.%s", name, key)
+			}
+			seen[key] = true
+		}
+		for _, c := range t.Columns {
+			if !modelIdentifier.MatchString(c.Name) || c.Name == "id" {
+				continue
+			}
+			prop := swiftProperty(c.Name)
+			for seen[prop] {
+				prop += "Value"
+			}
+			seen[prop] = true
+			typ, kind, initial := "String", "text", ""
+			switch c.Type {
+			case "integer":
+				typ, kind, initial = "Int64", "integer", " = 0"
+			case "real":
+				typ, kind, initial = "Double", "number", " = 0"
+			case "json":
+				typ, kind = "Value?", "json"
+			case "text":
+				initial = " = \"\""
+			}
+			marker := ""
+			spec := c.Field
+			args := []string{literal(c.Name)}
+			if spec != nil {
+				if spec.OnlyInt {
+					typ, kind = "Int64", "number"
+				}
+				if spec.Type == "autodate" {
+					marker = "@ReadOnly "
+				}
+			}
+			switch c.LogicalType {
+			case "bool":
+				typ, kind, initial = "Bool", "bool", " = false"
+			case "date":
+				typ, kind, initial = "Date?", "date", ""
+			case "geo":
+				typ, kind, initial = "GeoPoint?", "geo", ""
+			case "json":
+				typ, kind, initial = "Value?", "json", ""
+			case "relation", "relation_array":
+				target := targets[t.Name+"."+c.Name]
+				if target != "" {
+					marker = "@Relation "
+				} else {
+					target = "String"
+				}
+				typ, kind, initial = target+"?", "relation", ""
+				if c.LogicalType == "relation_array" {
+					typ, kind = "["+target+"]", "relationArray"
+				}
+			case "file", "file_array":
+				marker = "@File "
+				typ, kind, initial = "PebbleFile?", "file", ""
+				if c.LogicalType == "file_array" {
+					typ, kind = "[PebbleFile]", "fileArray"
+				}
+			case "enum_int", "enum_text", "enum_int_array", "enum_text_array":
+				enum := name + modelName(c.Name)
+				if used[enum] {
+					return "", "", fmt.Errorf("枚举名称冲突 %s", enum)
+				}
+				used[enum] = true
+				raw := "String"
+				kind = "enumText"
+				if strings.HasPrefix(c.LogicalType, "enum_int") {
+					raw = "Int64"
+					kind = "enumInt"
+				}
+				if spec != nil && len(spec.Options) > 0 {
+					writeSwiftEnum(&out, enum, raw, spec)
+				} else {
+					enum = raw
+				}
+				typ, initial = enum+"?", ""
+				if strings.HasSuffix(c.LogicalType, "_array") {
+					typ = "[" + enum + "]"
+					kind += "Array"
+				}
+			}
+			if c.Writable == nil || !*c.Writable {
+				if marker != "@ReadOnly " {
+					marker = "@ReadOnly " + marker
+				}
+				if !strings.HasSuffix(typ, "?") && !strings.HasPrefix(typ, "[") {
+					typ += "?"
+					initial = ""
+				}
+			}
+			args = append(args, "kind: ."+kind)
+			if c.Required != nil && *c.Required {
+				args = append(args, "required: true")
+				initial = ""
+			}
+			if spec != nil {
+				if min, ok := spec.Min.(float64); ok && (min != 0 || spec.Type == "number") {
+					args = append(args, fmt.Sprintf("min: %v", min))
+				}
+				if max, ok := spec.Max.(float64); ok && (max != 0 || spec.Type == "number") {
+					args = append(args, fmt.Sprintf("max: %v", max))
+				}
+				if spec.MinSelect > 0 {
+					args = append(args, fmt.Sprintf("min: %d", spec.MinSelect))
+				}
+				if spec.MaxSelect > 1 {
+					args = append(args, fmt.Sprintf("max: %d", spec.MaxSelect))
+				}
+				args = append(args, "fieldID: "+literal(spec.ID))
+				if spec.OnlyInt {
+					args = append(args, "integerOnly: true")
+				}
+				if len(spec.Options) > 0 {
+					choices := []string{}
+					for _, opt := range spec.Options {
+						choices = append(choices, optionCode(opt.Code))
+					}
+					args = append(args, "choices: ["+strings.Join(choices, ", ")+"]")
+				}
+				if spec.CascadeDelete {
+					args = append(args, "deleteRule: .cascade")
+				}
+			}
+			fmt.Fprintf(&props, "    /// %s.%s\n    %s@Field(%s)\n    var %s: %s%s\n\n", t.Name, c.Name, marker, strings.Join(args, ", "), prop, typ, initial)
+		}
+		fmt.Fprintf(&out, "@PebbleModel(%s)\nfinal class %s {\n%s}\n\n", literal(t.Name), name, props.String())
+		models = append(models, name+".self")
+	}
+	if language == "swift" {
+		fmt.Fprintf(&out, "@MainActor enum AppModels {\n    static let synced: [any PebbleEntity.Type] = [%s]\n}\n", strings.Join(models, ", "))
+	}
+	return out.String(), filename, nil
+}
+
+func optionCode(code any) string {
+	if text, ok := code.(string); ok {
+		return literal(text)
+	}
+	if n, ok := code.(float64); ok {
+		return strconv.FormatFloat(n, 'f', 0, 64)
+	}
+	return "0"
+}
+
+func writeSwiftEnum(out *strings.Builder, name, raw string, spec *modelField) {
+	fmt.Fprintf(out, "enum %s: Codable, Sendable, Equatable {\n", name)
+	var decode, encode, label strings.Builder
+	used := map[string]bool{}
+	for i, opt := range spec.Options {
+		code := optionCode(opt.Code)
+		symbol := opt.Symbol
+		if symbol == "" {
+			symbol, _ = opt.Code.(string)
+		}
+		if !modelIdentifier.MatchString(symbol) || strings.Contains(" unknown rawValue label self Self init encode ", " "+symbol+" ") {
+			symbol = fmt.Sprintf("value%d", i)
+		}
+		for used[symbol] {
+			symbol += "Value"
+		}
+		used[symbol] = true
+		symbol = "`" + symbol + "`"
+		fmt.Fprintf(out, "    case %s\n", symbol)
+		fmt.Fprintf(&decode, "        case %s: self = .%s\n", code, symbol)
+		fmt.Fprintf(&encode, "        case .%s: return %s\n", symbol, code)
+		fmt.Fprintf(&label, "        case .%s: return %s\n", symbol, literal(opt.Note))
+	}
+	fmt.Fprintf(out, `    case unknown(%s)
+
+    var rawValue: %s {
+        switch self {
+%s        case .unknown(let code): return code
+        }
+    }
+    var label: String {
+        switch self {
+%s        case .unknown(let code): return String(describing: code)
+        }
+    }
+    init(from decoder: Decoder) throws {
+        let code = try decoder.singleValueContainer().decode(%s.self)
+        switch code {
+%s        default: self = .unknown(code)
+        }
+    }
+    func encode(to encoder: Encoder) throws {
+        var box = encoder.singleValueContainer()
+        try box.encode(rawValue)
+    }
+}
+
+`, raw, raw, encode.String(), label.String(), raw, decode.String())
+}
+
+func writeRustModel(out *strings.Builder, t clientTable, name string) {
+	var fields strings.Builder
+	var docs, flags, readonly []string
+	fmt.Fprintf(out, "#[derive(Clone, Debug, Default, Serialize, Deserialize)]\npub struct %s {\n    pub id: String,\n", name)
+	for _, c := range t.Columns {
+		if !modelIdentifier.MatchString(c.Name) || c.Name == "id" {
+			continue
+		}
+		typ := map[string]string{"integer": "i64", "real": "f64", "text": "String", "json": "serde_json::Value"}[c.Type]
+		switch c.LogicalType {
+		case "bool":
+			typ = "bool"
+			flags = append(flags, literal(c.Name))
+		case "enum_int_array":
+			typ = "Vec<i64>"
+			docs = append(docs, literal(c.Name))
+		case "enum_text_array", "relation_array", "file_array":
+			typ = "Vec<String>"
+			docs = append(docs, literal(c.Name))
+		case "json", "geo":
+			docs = append(docs, literal(c.Name))
+		}
+		if typ == "" {
+			typ = "serde_json::Value"
+		}
+		if c.Writable == nil || !*c.Writable {
+			readonly = append(readonly, literal(c.Name))
+		}
+		prop := "field_" + c.Name
+		fmt.Fprintf(out, "    #[serde(default, rename = %s)]\n    pub %s: Option<%s>,\n", literal(c.Name), prop, typ)
+		fmt.Fprintf(&fields, "    pub const %s: Field<Self, %s> = Field::new(%s);\n", strings.ToUpper(prop), typ, literal(c.Name))
+	}
+	fmt.Fprintf(out, `}
+impl Model for %s {
+    const TABLE: &'static str = %s;
+    const JSON_FIELDS: &'static [&'static str] = &[%s];
+    const BOOL_FIELDS: &'static [&'static str] = &[%s];
+    const READ_ONLY: &'static [&'static str] = &[%s];
+    fn id(&self) -> &str { &self.id }
+}
+impl %s {
+%s}
+
+`, name, literal(t.Name), strings.Join(docs, ", "), strings.Join(flags, ", "), strings.Join(readonly, ", "), name, fields.String())
+}

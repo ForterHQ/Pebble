@@ -253,6 +253,8 @@ fn replica_edits(wire: Vec<ImportedMutation>) -> Result<Vec<Mutation>> {
                 row_id: mutation.row_id,
                 values,
                 previous: mutation.previous,
+                preconditions: Default::default(),
+                merge_relations: Vec::new(),
                 metadata: mutation.metadata,
             })
         })

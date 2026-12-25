@@ -25,6 +25,23 @@ func init() {
 
 const FieldTypeFile = "file"
 
+// Asset names are globally unique. Their lifecycle is managed by the asset
+// registry so deletion of a record directory must not remove the original.
+var managedAssetName = regexp.MustCompile(`^pa_[0-9a-f]{32}$`)
+
+func FileDirectory(base, name string) string {
+	if managedAssetName.MatchString(name) {
+		return "_assets/" + name
+	}
+	return base
+}
+
+// AcceptUploadedAssets authorizes only the immutable objects whose ownership
+// and content have already been checked by the sync transaction.
+func (f *FileField) AcceptUploadedAssets(record *Record, ids []string) {
+	record.SetRaw(internalCustomFieldKeyPrefix+"assets_"+f.Name, ids)
+}
+
 const DefaultFileFieldMaxSize int64 = 5 << 20
 
 var looseFilenameRegex = regexp.MustCompile(`^[^\./\\][^/\\]+$`)
@@ -253,6 +270,9 @@ func (f *FileField) ValidateValue(ctx context.Context, app App, record *Record) 
 	oldExistingStrings := f.toSliceValue(f.getLatestOldValue(app, record))
 	existingStrings := list.ToInterfaceSlice(f.extractPlainStrings(files))
 	addedStrings := f.excludeFiles(existingStrings, oldExistingStrings)
+	if approved, ok := record.GetRaw(internalCustomFieldKeyPrefix + "assets_" + f.Name).([]string); ok {
+		addedStrings = f.excludeFiles(addedStrings, list.ToInterfaceSlice(approved))
+	}
 
 	if len(addedStrings) > 0 {
 		invalidFiles := make([]string, len(addedStrings))
@@ -354,6 +374,7 @@ func (f *FileField) Intercept(
 			return errors.Join(err, f.afterRecordExecuteFailure(newContextIfInvalid(ctx), app, record))
 		}
 
+		f.AcceptUploadedAssets(record, nil)
 		f.rememberFilesToDelete(app, record, oldValue)
 
 		f.afterRecordExecuteSuccess(newContextIfInvalid(ctx), app, record)
@@ -485,7 +506,9 @@ func (f *FileField) processFilesToDelete(ctx context.Context, app App, record *R
 
 	toDelete := make([]string, len(diff))
 	for i, del := range diff {
-		toDelete[i] = f.getFileName(del)
+		if name := f.getFileName(del); !managedAssetName.MatchString(name) {
+			toDelete[i] = name
+		}
 	}
 
 	failedToDelete, err := f.deleteFilesByNamesList(ctx, app, record, list.ToUniqueStringSlice(toDelete))
@@ -530,7 +553,7 @@ func (f *FileField) processFilesToUpload(ctx context.Context, app App, record *R
 	var succeeded []string // list of uploaded file names
 
 	for _, upload := range uploads {
-		path := record.BaseFilesPath() + "/" + upload.Name
+		path := FileDirectory(record.BaseFilesPath(), upload.Name) + "/" + upload.Name
 		if err := fsys.UploadFile(upload, path); err == nil {
 			succeeded = append(succeeded, upload.Name)
 		} else {
@@ -598,7 +621,7 @@ func (f *FileField) deleteFilesByNamesList(ctx context.Context, app App, record 
 			continue // empty or not a plain filename
 		}
 
-		path := record.BaseFilesPath() + "/" + filename
+		path := FileDirectory(record.BaseFilesPath(), filename) + "/" + filename
 
 		err := fsys.Delete(path)
 		if err != nil && !errors.Is(err, filesystem.ErrNotFound) {

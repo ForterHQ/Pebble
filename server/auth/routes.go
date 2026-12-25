@@ -46,7 +46,8 @@ func (s *Service) bind(e *core.ServeEvent) {
 		}
 		if strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/api/auth/v1/") && !strings.HasPrefix(path, "/api/cloud/v1/") && !strings.HasPrefix(path, "/api/sync/v1/") && path != "/api/health" && !(path == "/api/branding" && re.Request.Method == "GET") {
 			adminAuth := strings.HasPrefix(path, "/api/collections/_superusers/") && !strings.Contains(path, "/records")
-			if !adminAuth && !re.HasSuperuserAuth() {
+			assetRead := re.Request.Method == "GET" && strings.HasPrefix(path, "/api/assets/v1/")
+			if !adminAuth && !assetRead && !re.HasSuperuserAuth() {
 				return fail(re, 403, "ADMIN_ONLY", "请通过统一认证和同步接口访问")
 			}
 		}

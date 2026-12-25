@@ -112,12 +112,14 @@ type Line struct {
 }
 
 type Entry struct {
-	Op       string                     `json:"action"`
-	Table    string                     `json:"collection"`
-	ID       string                     `json:"row_id"`
-	Data     map[string]json.RawMessage `json:"values,omitempty"`
-	Old      json.RawMessage            `json:"previous,omitempty"`
-	Metadata *string                    `json:"metadata,omitempty"`
+	Op             string                     `json:"action"`
+	Table          string                     `json:"collection"`
+	ID             string                     `json:"row_id"`
+	Data           map[string]json.RawMessage `json:"values,omitempty"`
+	MergeRelations []string                   `json:"merge_relations,omitempty"`
+	Preconditions  map[string]json.RawMessage `json:"preconditions,omitempty"`
+	Old            json.RawMessage            `json:"previous,omitempty"`
+	Metadata       *string                    `json:"metadata,omitempty"`
 }
 
 // MarshalJSON preserves an empty object for CRUD operations that carry data.

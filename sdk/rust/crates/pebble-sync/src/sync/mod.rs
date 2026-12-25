@@ -1,5 +1,7 @@
 //! Signed Pebble synchronization transport and wire types.
 
+mod assets;
+pub use assets::AssetInput;
 mod driver;
 mod import;
 mod outbox;

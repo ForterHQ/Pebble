@@ -5,6 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+serde.workspace = true
+pebble-model = { path = "../pebble-model" }
 tokio.workspace = true
 tokio-util.workspace = true
 ring.workspace = true

@@ -18,7 +18,18 @@ pub struct Query {
     pub offset: Option<u32>,
     pub cardinality: Option<Cardinality>,
     pub count: Option<bool>,
-    #[serde(skip)]
+    #[serde(default)]
+    pub model: bool,
+    #[serde(default)]
+    pub blobs: Vec<String>,
+    #[serde(default)]
+    pub merge_relations: Vec<String>,
+    pub aggregate: Option<String>,
+    #[serde(default)]
+    pub expected: Map<String, Json>,
+    #[serde(default)]
+    pub increments: Map<String, Json>,
+    #[serde(default)]
     pub relations: std::sync::Arc<[Relation]>,
 
     #[serde(default)]
@@ -225,7 +236,29 @@ fn scalar(value: Json) -> Result<Value> {
     })
 }
 
-fn filter_sql(filter: Filter, args: &mut Vec<Value>, depth: usize) -> Result<String> {
+fn bind_value(value: Json, blob: bool) -> Result<Value> {
+    if !blob || value.is_null() {
+        return scalar(value);
+    }
+    use base64::Engine;
+    let encoded = value
+        .as_str()
+        .ok_or_else(|| invalid("二进制字段需要 Data"))?;
+    base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map(Value::Blob)
+        .map_err(|_| invalid("二进制字段编码无效"))
+}
+
+fn filter_sql(
+    filter: Filter,
+    args: &mut Vec<Value>,
+    depth: usize,
+    table: &str,
+    alias: &str,
+    catalog: &[Relation],
+    blobs: &[String],
+) -> Result<String> {
     if depth > 16 {
         return Err(invalid("筛选条件嵌套过深"));
     }
@@ -237,7 +270,7 @@ fn filter_sql(filter: Filter, args: &mut Vec<Value>, depth: usize) -> Result<Str
         let parts = filter
             .children
             .into_iter()
-            .map(|child| filter_sql(child, args, depth + 1))
+            .map(|child| filter_sql(child, args, depth + 1, table, alias, catalog, blobs))
             .collect::<Result<Vec<_>>>()?;
         return Ok(if op == "not" {
             format!("NOT ({})", parts[0])
@@ -254,6 +287,36 @@ fn filter_sql(filter: Filter, args: &mut Vec<Value>, depth: usize) -> Result<Str
             .as_deref()
             .ok_or_else(|| invalid("缺少筛选字段"))?,
     )?;
+    let blob = filter
+        .field
+        .as_ref()
+        .is_some_and(|name| blobs.contains(name));
+    let field = format!("{alias}.{field}");
+    if op == "related" {
+        let relation = catalog
+            .iter()
+            .find(|r| r.source == table && Some(&r.name) == filter.field.as_ref())
+            .ok_or_else(|| invalid("关联筛选引用了未声明的字段"))?;
+        let name = identifier(&relation.target)?;
+        let next = format!("linked{depth}");
+        let pred = filter_sql(
+            Filter::and(filter.children),
+            args,
+            depth + 1,
+            &relation.target,
+            &next,
+            catalog,
+            &[],
+        )?;
+        let link = if relation.array {
+            format!("{next}.id IN (SELECT value FROM json_each({field}))")
+        } else {
+            format!("{next}.id={field}")
+        };
+        return Ok(format!(
+            "EXISTS(SELECT 1 FROM {name} AS {next} WHERE {link} AND ({pred}))"
+        ));
+    }
     let value = filter.value.unwrap_or(Json::Null);
     let sql = match op {
         "ids" => {
@@ -269,7 +332,7 @@ fn filter_sql(filter: Filter, args: &mut Vec<Value>, depth: usize) -> Result<Str
             }
             let placeholders = vec!["?"; values.len()].join(", ");
             for value in values {
-                args.push(scalar(value)?);
+                args.push(bind_value(value, blob)?);
             }
             return Ok(format!("{field} IN ({placeholders})"));
         }
@@ -283,6 +346,25 @@ fn filter_sql(filter: Filter, args: &mut Vec<Value>, depth: usize) -> Result<Str
                 format!("NOT EXISTS (SELECT 1 FROM json_each(?) wanted WHERE NOT {matches})")
             } else {
                 format!("EXISTS (SELECT 1 FROM json_each(?) wanted WHERE {matches})")
+            });
+        }
+        "same" => "IS",
+        "textContains" | "textPrefix" | "textSuffix" | "textContainsFolded" => {
+            let Json::String(text) = value else {
+                return Err(invalid("文本匹配需要字符串"));
+            };
+            if text.is_empty() {
+                return Ok(format!("{field} IS NOT NULL"));
+            }
+            args.push(Value::Text(text.clone()));
+            return Ok(match op {
+                "textPrefix" => format!("instr({field},?) = 1"),
+                "textSuffix" => {
+                    args.push(Value::Text(text));
+                    format!("substr({field},-length(?)) = ?")
+                }
+                "textContainsFolded" => format!("instr(lower({field}),lower(?)) > 0"),
+                _ => format!("instr({field},?) > 0"),
             });
         }
         "eq" => "=",
@@ -316,17 +398,23 @@ fn filter_sql(filter: Filter, args: &mut Vec<Value>, depth: usize) -> Result<Str
         }
         _ => return Err(invalid("未知筛选条件")),
     };
-    args.push(scalar(value)?);
+    args.push(bind_value(value, blob)?);
     Ok(format!("{field} {sql} ?"))
 }
 
-fn where_clause(filters: Vec<Filter>, args: &mut Vec<Value>) -> Result<String> {
+fn where_clause(
+    filters: Vec<Filter>,
+    args: &mut Vec<Value>,
+    table: &str,
+    catalog: &[Relation],
+    blobs: &[String],
+) -> Result<String> {
     if filters.is_empty() {
         return Ok(String::new());
     }
     let filters = filters
         .into_iter()
-        .map(|filter| filter_sql(filter, args, 0))
+        .map(|filter| filter_sql(filter, args, 0, table, "root", catalog, blobs))
         .collect::<Result<Vec<_>>>()?;
     Ok(format!(" WHERE {}", filters.join(" AND ")))
 }
@@ -382,7 +470,18 @@ impl Query {
             return Err(invalid("该语句需要在写事务中执行"));
         }
         let table = identifier(&self.table)?;
-        let columns = if self.count == Some(true) {
+        let columns = if let Some(op) = self.aggregate.as_deref() {
+            let field = identifier(
+                self.columns
+                    .as_deref()
+                    .ok_or_else(|| invalid("缺少聚合字段"))?,
+            )?;
+            match op {
+                "SUM" | "MIN" | "MAX" | "AVG" => format!("{op}(root.{field}) AS result"),
+                "DISTINCT" => format!("DISTINCT root.{field}"),
+                _ => return Err(invalid("不支持的聚合操作")),
+            }
+        } else if self.count == Some(true) {
             "COUNT(*) AS count".to_owned()
         } else {
             nested_projection(
@@ -405,8 +504,15 @@ impl Query {
             .join(", ")
         };
         let mut arguments = Vec::new();
-        let filters = where_clause(self.filters, &mut arguments)?;
-        if self.count == Some(true) {
+        let filters = where_clause(
+            self.filters,
+            &mut arguments,
+            &self.table,
+            &self.relations,
+            &self.blobs,
+        )?;
+        if self.count == Some(true) || self.aggregate.as_deref().is_some_and(|op| op != "DISTINCT")
+        {
             return Ok(SqlStatement {
                 sql: format!("SELECT {columns} FROM {table} AS root{filters}"),
                 arguments,
@@ -450,6 +556,11 @@ impl Query {
     pub fn target_ids(&self) -> Result<SqlStatement> {
         let mut query = self.clone();
         query.action = "select".into();
+        for (name, value) in &self.expected {
+            query
+                .filters
+                .push(Filter::compare(name, "same", value.clone()));
+        }
         query.columns = Some("id".into());
         query.count = None;
         if matches!(self.action.as_str(), "update" | "delete") && self.filters.is_empty() {
@@ -459,23 +570,17 @@ impl Query {
     }
 
     pub fn rows_for_ids(&self, ids: &[String]) -> Result<SqlStatement> {
-        let filter = Filter {
-            op: "ids".into(),
-            field: Some("id".into()),
-            value: Some(serde_json::json!(ids)),
-            children: vec![],
-        };
         let mut query = self.clone();
         query.action = "select".into();
-        query.filters = vec![filter];
+        query.filters.clear();
         query.count = None;
         query.order.clear();
         query.limit = None;
         query.offset = None;
         let mut statement = query.read()?;
-        statement
-            .sql
-            .push_str(" ORDER BY (SELECT key FROM json_each(?) WHERE value=root.id LIMIT 1)");
+        statement.sql.push_str(
+            " JOIN json_each(?) AS requested ON requested.value=root.id ORDER BY requested.key",
+        );
         statement
             .arguments
             .push(Value::Text(serde_json::json!(ids).to_string()));
@@ -489,7 +594,7 @@ impl Query {
         ) || self.action != "delete" && self.values.is_empty()
             || self.action == "update"
                 && (self.values.len() != 1
-                    || self.values[0].is_empty()
+                    || self.values[0].is_empty() && self.increments.is_empty()
                     || self.values[0].contains_key("id"))
         {
             return Err(invalid("写入操作缺少记录或可修改字段"));
@@ -547,7 +652,26 @@ impl Query {
             let mut mutation = if self.action == "delete" {
                 format!("DELETE FROM {table}")
             } else {
-                let sets = assignments(self.values[0].clone(), &mut arguments)?;
+                let mut sets = Vec::new();
+                if !self.values[0].is_empty() {
+                    sets.push(assignments(
+                        self.values[0].clone(),
+                        &mut arguments,
+                        &self.blobs,
+                    )?);
+                }
+                for (name, delta) in &self.increments {
+                    if !delta.is_number() || name == "id" || self.values[0].contains_key(name) {
+                        return Err(invalid("无效的递增字段"));
+                    }
+                    let key = identifier(name)?;
+                    sets.push(format!("{key}={key}+?"));
+                    arguments.push(scalar(delta.clone())?);
+                }
+                if sets.is_empty() {
+                    return Err(invalid("必须提供可修改字段"));
+                }
+                let sets = sets.join(", ");
                 format!("UPDATE {table} SET {sets}")
             };
             let mut targets = self.target_ids()?;
@@ -577,7 +701,7 @@ impl Query {
                 let mut arguments = Vec::new();
                 for (key, value) in row {
                     names.push(identifier(&key)?);
-                    arguments.push(scalar(value)?);
+                    arguments.push(bind_value(value, self.blobs.contains(&key))?);
                 }
                 let placeholders = vec!["?"; names.len()].join(", ");
                 let conflict = if self.action == "upsert" {
@@ -608,14 +732,18 @@ impl Query {
     }
 }
 
-fn assignments(fields: Map<String, Json>, arguments: &mut Vec<Value>) -> Result<String> {
+fn assignments(
+    fields: Map<String, Json>,
+    arguments: &mut Vec<Value>,
+    blobs: &[String],
+) -> Result<String> {
     if fields.is_empty() || fields.contains_key("id") {
         return Err(invalid("必须提供可修改字段，记录 ID 不可修改"));
     }
     Ok(fields
         .into_iter()
         .map(|(key, value)| {
-            arguments.push(scalar(value)?);
+            arguments.push(bind_value(value, blobs.contains(&key))?);
             Ok(format!("{} = ?", identifier(&key)?))
         })
         .collect::<Result<Vec<_>>>()?
@@ -649,7 +777,7 @@ fn migration_sql<'de, D: serde::Deserializer<'de>>(
         .collect())
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 pub struct LocalTable {
     pub name: String,
     pub columns: Vec<LocalColumn>,
@@ -657,7 +785,7 @@ pub struct LocalTable {
     pub indexes: Vec<Vec<String>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, PartialEq, Deserialize, serde::Serialize)]
 pub struct LocalColumn {
     pub name: String,
     #[serde(rename = "type")]
@@ -665,58 +793,173 @@ pub struct LocalColumn {
     #[serde(default)]
     pub required: bool,
     pub default: Option<Json>,
+    pub field_id: Option<String>,
+    pub target: Option<String>,
+    pub delete_rule: Option<String>,
+}
+
+impl LocalColumn {
+    fn definition(&self) -> Result<String> {
+        let key = identifier(&self.name)?;
+        let kind = match self.kind.as_str() {
+            "text" | "json" => "TEXT",
+            "integer" | "bool" | "date" => "INTEGER",
+            "real" => "REAL",
+            "blob" => "BLOB",
+            _ => return Err(invalid(format!("不支持的本地字段类型：{}", self.kind))),
+        };
+        let required = if self.required { " NOT NULL" } else { "" };
+        let logical = match self.kind.as_str() {
+            "json" => format!(" CHECK({key} IS NULL OR json_valid({key}))"),
+            "bool" => format!(" CHECK({key} IN (0,1))"),
+            _ => String::new(),
+        };
+        let value = self.default.clone().map(|value| {
+            if self.kind == "json" {
+                Json::String(value.to_string())
+            } else {
+                value
+            }
+        });
+        let default = match value.map(scalar).transpose()? {
+            None => String::new(),
+            Some(Value::Null) => " DEFAULT NULL".to_owned(),
+            Some(Value::Integer(value)) => format!(" DEFAULT {value}"),
+            Some(Value::Real(value)) => format!(" DEFAULT {value}"),
+            Some(Value::Text(text)) if !text.contains('\0') => {
+                format!(" DEFAULT '{}'", text.replace('\'', "''"))
+            }
+            _ => return Err(invalid("不支持该默认值")),
+        };
+
+        Ok(format!("{key} {kind}{required}{default}{logical}"))
+    }
 }
 
 impl LocalSchema {
-    pub fn statements(self) -> Result<Vec<SqlStatement>> {
+    // 模型演进与元数据更新在同一个 SQLite 事务中完成。
+    pub(crate) fn evolve(&self, tx: &rusqlite::Transaction<'_>, old: &[LocalTable]) -> Result<()> {
+        for table in old {
+            let next = self
+                .tables
+                .iter()
+                .find(|t| t.name == table.name)
+                .ok_or_else(|| invalid(format!("无法自动删除本地表 {}", table.name)))?;
+            for index in 0..table.indexes.len() {
+                let name = identifier(&format!("{}__idx_{}", table.name, index))?;
+                tx.execute(&format!("DROP INDEX IF EXISTS {name}"), [])?;
+            }
+            for field in &table.columns {
+                if field.target.is_some() {
+                    let name = identifier(&format!("{}_{}_on_delete", table.name, field.name))?;
+                    tx.execute(&format!("DROP TRIGGER IF EXISTS {name}"), [])?;
+                }
+            }
+            let name = identifier(&table.name)?;
+            for field in &table.columns {
+                let next_field = next
+                    .columns
+                    .iter()
+                    .find(|c| match field.field_id.as_deref() {
+                        Some(id) if !id.is_empty() => c.field_id.as_deref() == Some(id),
+                        _ => c.name == field.name,
+                    })
+                    .ok_or_else(|| {
+                        invalid(format!(
+                            "无法自动删除本地字段 {}.{}",
+                            table.name, field.name
+                        ))
+                    })?;
+                if next_field.kind != field.kind
+                    || next_field.required != field.required
+                    || next_field.default != field.default
+                    || next_field.target != field.target
+                {
+                    return Err(invalid(format!(
+                        "本地字段类型或约束发生破坏性变化：{}.{}",
+                        table.name, field.name
+                    )));
+                }
+                if next_field.name != field.name {
+                    let before = identifier(&field.name)?;
+                    let after = identifier(&next_field.name)?;
+                    tx.execute(
+                        &format!("ALTER TABLE {name} RENAME COLUMN {before} TO {after}"),
+                        [],
+                    )?;
+                }
+            }
+            for field in &next.columns {
+                if table.columns.iter().any(|c| {
+                    c.name == field.name
+                        || field
+                            .field_id
+                            .as_ref()
+                            .is_some_and(|id| !id.is_empty() && c.field_id.as_ref() == Some(id))
+                }) {
+                    continue;
+                }
+                tx.execute(
+                    &format!("ALTER TABLE {name} ADD COLUMN {}", field.definition()?),
+                    [],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn install_relations(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        for table in &self.tables {
+            let source = identifier(&table.name)?;
+            for column in &table.columns {
+                let Some(target) = &column.target else {
+                    continue;
+                };
+                if !self.tables.iter().any(|t| &t.name == target) {
+                    return Err(invalid("关联目标未注册"));
+                }
+                let key = identifier(&column.name)?;
+                let parent = identifier(target)?;
+                let name = identifier(&format!("{}_{}_on_delete", table.name, column.name))?;
+                let many = column.kind == "json";
+                let matches = if many {
+                    format!("EXISTS(SELECT 1 FROM json_each({source}.{key}) WHERE value=OLD.id)")
+                } else {
+                    format!("{key}=OLD.id")
+                };
+                let action = match column.delete_rule.as_deref().unwrap_or("nullify") {
+                    "deny" => format!("SELECT RAISE(ABORT,'该对象仍被引用') WHERE EXISTS(SELECT 1 FROM {source} WHERE {matches})"),
+                    "cascade" => format!("DELETE FROM {source} WHERE {matches}"),
+                    "nullify" => {
+                        let next = if many {format!("(SELECT json_group_array(value) FROM json_each({source}.{key}) WHERE value<>OLD.id)")} else {"NULL".to_owned()};
+                        format!("UPDATE {source} SET {key}={next} WHERE {matches}")
+                    }
+                    _ => return Err(invalid("未知的关联删除规则"))
+                };
+                tx.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS {name} AFTER DELETE ON {parent} BEGIN {action}; END;"))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn statements(&self) -> Result<Vec<SqlStatement>> {
         if self.version == 0 {
             return Err(invalid("本地 Schema 版本从 1 开始"));
         }
         let mut seen = std::collections::HashSet::new();
         let mut statements = Vec::new();
-        for table in self.tables {
+        for table in &self.tables {
             let name = identifier(&table.name)?;
             if !seen.insert(table.name.to_ascii_lowercase()) {
                 return Err(invalid("本地表名重复"));
             }
             let mut fields = vec!["id TEXT PRIMARY KEY NOT NULL".to_owned()];
             let mut columns = std::collections::HashSet::from(["id".to_owned()]);
-            for column in table.columns {
-                let key = identifier(&column.name)?;
+            for column in &table.columns {
                 if !columns.insert(column.name.to_ascii_lowercase()) {
                     return Err(invalid("本地字段名重复"));
                 }
-                let kind = match column.kind.as_str() {
-                    "text" | "json" => "TEXT",
-                    "integer" | "bool" | "date" => "INTEGER",
-                    "real" => "REAL",
-                    "blob" => "BLOB",
-                    _ => return Err(invalid(format!("不支持的本地字段类型：{}", column.kind))),
-                };
-                let required = if column.required { " NOT NULL" } else { "" };
-                let logical = match column.kind.as_str() {
-                    "json" => format!(" CHECK({key} IS NULL OR json_valid({key}))"),
-                    "bool" => format!(" CHECK({key} IN (0,1))"),
-                    _ => String::new(),
-                };
-                let value = column.default.map(|value| {
-                    if column.kind == "json" {
-                        Json::String(value.to_string())
-                    } else {
-                        value
-                    }
-                });
-                let default = match value.map(scalar).transpose()? {
-                    None => String::new(),
-                    Some(Value::Null) => " DEFAULT NULL".to_owned(),
-                    Some(Value::Integer(value)) => format!(" DEFAULT {value}"),
-                    Some(Value::Real(value)) => format!(" DEFAULT {value}"),
-                    Some(Value::Text(text)) if !text.contains('\0') => {
-                        format!(" DEFAULT '{}'", text.replace('\'', "''"))
-                    }
-                    _ => return Err(invalid("不支持该默认值")),
-                };
-                fields.push(format!("{key} {kind}{required}{default}{logical}"));
+                fields.push(column.definition()?);
             }
             statements.push(SqlStatement {
                 sql: format!(
@@ -725,13 +968,18 @@ impl LocalSchema {
                 ),
                 arguments: vec![],
             });
-            for (index, columns) in table.indexes.into_iter().enumerate() {
+            for (index, columns) in table.indexes.iter().enumerate() {
                 if columns.is_empty() {
                     return Err(invalid("索引必须至少包含一个字段"));
                 }
                 let fields = columns
                     .iter()
-                    .map(|field| identifier(field))
+                    .map(|field| {
+                        if !columns.contains(&field.to_ascii_lowercase()) {
+                            return Err(invalid("索引字段不存在"));
+                        }
+                        identifier(field)
+                    })
                     .collect::<Result<Vec<_>>>()?
                     .join(", ");
                 let index = identifier(&format!("{}__idx_{}", table.name, index))?;

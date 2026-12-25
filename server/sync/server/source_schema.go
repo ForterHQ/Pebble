@@ -32,7 +32,13 @@ func (r *sourceRelation) prepare(columns []streams.Column) {
 	r.lookups = r.lookups[:0]
 	r.eventQueries = r.eventQueries[:0]
 	for _, query := range r.queries {
-		r.projections = append(r.projections, sourceProjection{query.Source, query.OutputTableFor(r.table), query.Projection(r.table, columns)})
+		files := query.ProjectedColumns(columns)
+		for name, c := range files {
+			if c.FileID == "" {
+				delete(files, name)
+			}
+		}
+		r.projections = append(r.projections, sourceProjection{files, query.Source, query.OutputTableFor(r.table), query.Projection(r.table, columns)})
 	}
 	for _, index := range r.indexes {
 		r.lookups = append(r.lookups, lookupProjection{index.ID, index.Projection(r.table, columns)})

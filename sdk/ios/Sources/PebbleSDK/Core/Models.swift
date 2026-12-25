@@ -17,6 +17,7 @@ public enum PebbleEnvironment: String, Codable, Sendable {
 public enum Value: Codable, Sendable, Equatable {
     case string(String), integer(Int64), number(Double), bool(Bool), null
     case array([Value]), object([String: Value])
+    case attachments([FileInput], append: Bool)
     /// 将 JSON 文档编码为 SQLite TEXT。SQLite 空值与 JSON 文档 null 分别表示。
     public static func sqliteJSON(_ document: Value) throws -> Value {
         let encoder = JSONEncoder()
@@ -61,6 +62,7 @@ public enum Value: Codable, Sendable, Equatable {
         case .bool(let x): try c.encode(x)
         case .array(let x): try c.encode(x)
         case .object(let x): try c.encode(x)
+        case .attachments: throw PebbleError.invalidArgument("文件只能写入同步库的文件字段")
         }
     }
 }

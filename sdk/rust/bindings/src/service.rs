@@ -863,6 +863,13 @@ pub mod mobile {
         pub results: Vec<SqlRowSet>,
     }
 
+    #[derive(uniffi::Record)]
+    pub struct AssetSource {
+        pub name: String,
+        pub data: Option<Vec<u8>>,
+        pub path: Option<String>,
+    }
+
     #[derive(uniffi::Object)]
     pub struct PebbleReplica {
         pub(crate) sync: Arc<SyncClient>,
@@ -875,12 +882,65 @@ pub mod mobile {
             steps: Vec<DataStep>,
             cancel: Arc<crate::mobile::SqlCancellation>,
         ) -> Result<WriteReceipt, ServiceError> {
+            self.write_asset_steps(steps, cancel, Vec::new()).await
+        }
+
+        pub async fn asset_transfers(&self) -> Result<Vec<u8>, ServiceError> {
+            let sync = self.sync.clone();
+            run_sync(async move { sync.replica.asset_transfers().await }).await
+        }
+
+        pub async fn resolve_model_conflict(
+            &self,
+            transaction: i64,
+            keep_local: bool,
+        ) -> Result<i64, ServiceError> {
             let sync = self.sync.clone();
             run_sync(async move {
+                sync.replica
+                    .resolve_model_conflict(transaction, keep_local)
+                    .await
+            })
+            .await
+        }
+
+        pub async fn resolve_failed_assets(
+            &self,
+            transaction: i64,
+            retry: bool,
+        ) -> Result<i64, ServiceError> {
+            let sync = self.sync.clone();
+            run_sync(async move { sync.replica.resolve_failed_assets(transaction, retry).await })
+                .await
+        }
+
+        pub async fn asset_info(&self, ids: Vec<String>) -> Result<Vec<u8>, ServiceError> {
+            let sync = self.sync.clone();
+            run_sync(async move { sync.replica.asset_info(&sync.transport, ids).await }).await
+        }
+
+        pub async fn write_asset_steps(
+            &self,
+            steps: Vec<DataStep>,
+            cancel: Arc<crate::mobile::SqlCancellation>,
+            assets: Vec<AssetSource>,
+        ) -> Result<WriteReceipt, ServiceError> {
+            let sync = self.sync.clone();
+            run_sync(async move {
+                let inputs = assets
+                    .into_iter()
+                    .map(|a| pebble::sync::AssetInput {
+                        name: a.name,
+                        data: a.data,
+                        path: a.path,
+                    })
+                    .collect();
                 let mut steps = lower_steps(steps)?;
                 sync.transport.bind_steps(&mut steps);
-                let (transaction, write) =
-                    sync.replica.write_rows(steps, cancel.token.clone()).await?;
+                let (transaction, write) = sync
+                    .replica
+                    .write_asset_rows(steps, cancel.token.clone(), inputs)
+                    .await?;
                 Ok(WriteReceipt {
                     transaction: transaction.0,
                     changed_rows: write.changed_rows,
@@ -1020,6 +1080,14 @@ pub mod mobile {
         ) -> Result<Vec<SyncRow>, ServiceError> {
             let sync = self.sync.clone();
             run_sync(async move { sync.rows(collection, after, limit).await }).await
+        }
+
+        pub async fn model_status(
+            &self,
+            transaction: Option<i64>,
+        ) -> Result<Vec<u8>, ServiceError> {
+            let sync = self.sync.clone();
+            run_sync(async move { sync.replica.model_status(transaction).await }).await
         }
 
         pub async fn upload_failures(&self, limit: u32) -> Result<Vec<SyncFailure>, ServiceError> {

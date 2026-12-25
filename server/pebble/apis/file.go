@@ -152,6 +152,7 @@ func (api *fileApi) download(e *core.RequestEvent) error {
 	}
 	defer fsys.Close()
 
+	baseFilesPath = core.FileDirectory(baseFilesPath, filename)
 	originalPath := baseFilesPath + "/" + filename
 
 	event := new(core.FileDownloadRequestEvent)

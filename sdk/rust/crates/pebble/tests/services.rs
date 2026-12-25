@@ -100,6 +100,8 @@ async fn real_server_auth_profiles_and_cloud_methods() {
             row_id: row_id.into(),
             values: Some(json!({"title": "from Rust"}).as_object().unwrap().clone()),
             previous: None,
+            preconditions: Default::default(),
+            merge_relations: Vec::new(),
             metadata: None,
         }],
     };

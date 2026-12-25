@@ -552,6 +552,8 @@ fn mutation(
         row_id,
         values,
         previous: None,
+        preconditions: Default::default(),
+            merge_relations: Vec::new(),
         metadata: None,
     }
 }

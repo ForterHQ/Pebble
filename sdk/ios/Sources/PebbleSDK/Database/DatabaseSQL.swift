@@ -2,7 +2,7 @@ import Foundation
 internal import PebbleBindings
 
 /// 参数化 SQL 的值，保留 64 位整数和二进制精度。
-public enum DatabaseValue: Sendable, Equatable {
+enum DatabaseValue: Sendable, Equatable {
     case null
     case integer(value: Int64)
     case real(value: Double)
@@ -39,59 +39,60 @@ extension SqlStatement {
     }
 }
 
-public struct SyncColumn: Codable, Sendable {
-    public enum ColumnType: String, Codable, Sendable { case text, integer, real, json }
-    public let name: String
-    public let type: ColumnType
-    public let logicalType: String?
-    public let writable: Bool?
+struct SyncColumn: Codable, Sendable {
+    enum ColumnType: String, Codable, Sendable { case text, integer, real, json }
+    let name: String
+    let type: ColumnType
+    let logicalType: String?
+    let writable: Bool?
     var target: String?
     var required: Bool?
     var defaultValue: Value?
 
     /// 普通文本或富文本。
-    public static func text(_ name: String, required: Bool = false) -> Self {
+    static func text(_ name: String, required: Bool = false) -> Self {
         var column = Self(name: name, type: .text)
         column.required = required
         return column
     }
     /// 富文本字段。
-    public static func editor(_ name: String) -> Self { .text(name) }
+    static func editor(_ name: String) -> Self { .text(name) }
     /// 邮箱字段。
-    public static func email(_ name: String) -> Self { .text(name) }
+    static func email(_ name: String) -> Self { .text(name) }
     /// URL 字段。
-    public static func url(_ name: String) -> Self { .text(name) }
+    static func url(_ name: String) -> Self { .text(name) }
     /// 有符号 64 位整数。
-    public static func integer(_ name: String) -> Self { .init(name: name, type: .integer) }
+    static func integer(_ name: String) -> Self { .init(name: name, type: .integer) }
     /// 双精度数值。
-    public static func number(_ name: String) -> Self { .init(name: name, type: .real) }
+    static func number(_ name: String) -> Self { .init(name: name, type: .real) }
     /// 布尔值，可为新建记录声明默认值。
-    public static func bool(_ name: String, default value: Bool? = nil) -> Self {
+    static func bool(_ name: String, default value: Bool? = nil) -> Self {
         var column = Self(name: name, type: .integer, logicalType: "bool")
         column.defaultValue = value.map(Value.bool)
         return column
     }
     /// UTC 日期时间。
-    public static func date(_ name: String) -> Self { .init(name: name, type: .text, logicalType: "date") }
+    static func date(_ name: String) -> Self { .init(name: name, type: .text, logicalType: "date") }
     /// 服务端自动维护的只读日期。
-    public static func autoDate(_ name: String) -> Self { .init(name: name, type: .text, logicalType: "date", writable: false) }
+    static func autoDate(_ name: String) -> Self { .init(name: name, type: .text, logicalType: "date", writable: false) }
     /// 任意 JSON 文档。
-    public static func json(_ name: String) -> Self { .init(name: name, type: .json, logicalType: "json") }
+    static func json(_ name: String) -> Self { .init(name: name, type: .json, logicalType: "json") }
     /// 地理位置。
-    public static func geoPoint(_ name: String) -> Self { .init(name: name, type: .json, logicalType: "geo") }
-    /// 服务端维护的单个或多个文件引用。
-    public static func file(_ name: String, multiple: Bool = false) -> Self {
-        .init(name: name, type: multiple ? .json : .text, logicalType: multiple ? "file_array" : nil, writable: false)
+    static func geoPoint(_ name: String) -> Self { .init(name: name, type: .json, logicalType: "geo") }
+    /// 声明单个或多个文件附件。
+    static func file(_ name: String, multiple: Bool = false) -> Self {
+        .init(name: name, type: multiple ? .json : .text, logicalType: multiple ? "file_array" : "file", writable: true)
     }
+    static func files(_ name: String) -> Self { .file(name, multiple: true) }
     /// 声明目标表，使用字段名直接选择关联对象。
-    public static func relation(_ name: String, to target: String, multiple: Bool = false) -> Self {
+    static func relation(_ name: String, to target: String, multiple: Bool = false) -> Self {
         var column = Self(name: name, type: multiple ? .json : .text, logicalType: multiple ? "relation_array" : "relation")
         column.target = target
         return column
     }
 
     /// 声明与服务端投影一致的 SQLite 类型、逻辑类型和写权限。
-    public init(name: String, type: ColumnType, logicalType: String? = nil, writable: Bool? = nil) {
+    init(name: String, type: ColumnType, logicalType: String? = nil, writable: Bool? = nil) {
         self.name = name
         self.type = type
         self.logicalType = logicalType
@@ -99,29 +100,29 @@ public struct SyncColumn: Codable, Sendable {
     }
 
     /// 声明选择字段。整数和文本编码各支持单选和多选。
-    public static func select(_ name: String, type values: SelectionValueType, multiple: Bool = false) -> Self {
+    static func select(_ name: String, type values: SelectionValueType, multiple: Bool = false) -> Self {
         let logical = "enum_" + values.rawValue + (multiple ? "_array" : "")
         return .init(name: name, type: !multiple && values == .int ? .integer : .text, logicalType: logical)
     }
 
     /// 管理后台选择字段的值类型。
-    public enum SelectionValueType: String, Sendable { case int, text }
+    enum SelectionValueType: String, Sendable { case int, text }
 
     enum CodingKeys: String, CodingKey { case name, type, writable, target, required; case defaultValue = "default"; case logicalType = "logical_type" }
 }
 
-public struct SyncTable: Codable, Sendable {
-    public let name: String
-    public let columns: [SyncColumn]
+struct SyncTable: Codable, Sendable {
+    let name: String
+    let columns: [SyncColumn]
     var indexes: [[String]]?
     /// 声明一张同步表，可选本地复合索引。
-    public static func table(_ name: String, columns: [SyncColumn], indexes: [[String]] = []) -> Self {
+    static func table(_ name: String, columns: [SyncColumn], indexes: [[String]] = []) -> Self {
         var table = Self(name: name, columns: columns)
         table.indexes = indexes
         return table
     }
     /// 声明同步表及字段。id 随同步投影自动生成。
-    public init(name: String, columns: [SyncColumn]) { self.name = name; self.columns = columns }
+    init(name: String, columns: [SyncColumn]) { self.name = name; self.columns = columns }
 }
 
 struct SyncManifest: Codable {

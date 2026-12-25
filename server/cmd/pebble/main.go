@@ -49,6 +49,29 @@ func main() {
 	}
 	serveCmd.Flags().StringVar(&httpAddr, "http", "", "HTTP listen address (defaults to PEBBLE_HTTP_ADDR or 127.0.0.1:8090)")
 	root.AddCommand(serveCmd)
+	models := &cobra.Command{Use: "models", Short: "管理 SDK 模型"}
+	var language, schemaPath, output string
+	generate := &cobra.Command{Use: "generate", Short: "从管理后台导出的同步 Schema 生成模型", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			raw, err := os.ReadFile(schemaPath)
+			if err != nil {
+				return err
+			}
+			source, err := syncserver.GenerateModels(raw, language)
+			if err != nil {
+				return err
+			}
+			if output != "" {
+				return os.WriteFile(output, []byte(source), 0644)
+			}
+			_, err = cmd.OutOrStdout().Write([]byte(source))
+			return err
+		}}
+	generate.Flags().StringVar(&language, "language", "swift", "swift 或 rust")
+	generate.Flags().StringVar(&schemaPath, "schema", "pebble.schema.json", "同步 Schema 文件路径")
+	generate.Flags().StringVarP(&output, "output", "o", "", "输出文件，默认写入标准输出")
+	models.AddCommand(generate)
+	root.AddCommand(models)
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}

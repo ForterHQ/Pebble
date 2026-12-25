@@ -242,6 +242,10 @@ pub struct Mutation {
     pub values: Option<Map<String, Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<Box<RawValue>>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub preconditions: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merge_relations: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<String>,
 }

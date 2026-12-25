@@ -41,6 +41,7 @@ pub struct Replica {
     pub(super) client_id: String,
     account_id: String,
     pub(super) account: CancellationToken,
+    pub(super) asset_tickets: tokio::sync::Mutex<super::assets::Tickets>,
     pub(super) profile_requests: tokio::sync::Mutex<()>,
     pub(super) profile_changes: tokio::sync::watch::Sender<()>,
 }
@@ -99,6 +100,8 @@ impl Replica {
             .sync_transaction(move |tx| {
                 tx.execute_batch(SCHEMA)?;
                 tx.execute_batch(super::outbox::SCHEMA)?;
+                tx.execute_batch(super::assets::SCHEMA)?;
+                super::assets::sweep(tx,true)?;
                 tx.execute_batch(super::profiles::SCHEMA)?;
                 tx.execute_batch(super::projection::SCHEMA)?;
                 let id: Option<String> = tx
@@ -138,6 +141,7 @@ impl Replica {
                 .map_or("", |(_, id)| id)
                 .into(),
             account: transport.epoch.cancellation.clone(),
+            asset_tickets: Default::default(),
             profile_requests: tokio::sync::Mutex::new(()),
             profile_changes: tokio::sync::watch::channel(()).0,
         })
@@ -201,6 +205,8 @@ impl Replica {
             row_id: id.clone(),
             values,
             previous: None,
+            preconditions: Default::default(),
+            merge_relations: Vec::new(),
             metadata: None,
         }])
         .await?;
@@ -448,6 +454,9 @@ impl ReplicaConnection {
                     if !verified {
                         return Err(ReplicaError::Checksum);
                     }
+                    self.db
+                        .sync_transaction(|tx| super::assets::sweep(tx, false))
+                        .await?;
                     return Ok(Publication {
                         revision: checkpoint.revision,
                         accepted_write: checkpoint.accepted_write,

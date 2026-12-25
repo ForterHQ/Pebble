@@ -1,7 +1,0 @@
-import{t as e}from"./index-LgykB8Hg.js";import{t as n}from"./fieldsInfo-C0057ldE.js";function r(r){let i=store({isLoading:!1,authMethods:[],get responses(){return[{title:200,value:i.isLoading?`...`:JSON.stringify(i.authMethods,null,2)},{title:404,value:`
-                        {
-                          "status": 404,
-                          "message": "Missing collection context.",
-                          "data": {}
-                        }
-                    `}]}});async function a(){i.isLoading=!0;try{i.authMethods=await app.pb.collection(r.name).listAuthMethods(),i.isLoading=!1}catch(e){e?.isAbort||(app.checkApiError(e),i.isLoading=!1)}}return t.div({pbEvent:`apiPreviewListAuthMethods`,className:`content`,onmount:()=>{a()}},t.p(null,`返回${r.name}集合允许使用的公开认证方式列表。`),e([{path:`/api/collections/${r.name}/auth-methods`}]),t.div({className:`block m-t-base`},t.strong(null,`接口详情`)),t.div({className:`alert info api-preview-alert`},t.span({className:`label method`},`GET`),t.span({className:`path`},`/api/collections/${r.name}/auth-methods`)),t.table({className:`api-preview-table query-params`},t.thead(null,t.tr(null,t.th({className:`min-width txt-primary`},`?查询参数`),t.th({className:`min-width`},`类型`),t.th(null,`说明`))),t.tbody(null,t.tr(null,t.td({className:`min-width`},`fields`),t.td({className:`min-width`},t.span({className:`label`},`String`)),t.td(null,n())))),t.div({className:`block m-t-base m-b-sm`},t.strong(null,`响应示例`)),app.components.codeBlockTabs({tabs:()=>i.responses}))}export{r as docsListAuthMethods};

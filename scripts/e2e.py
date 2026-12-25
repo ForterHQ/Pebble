@@ -120,6 +120,7 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
                 {'name': 'labels', 'type': 'select', 'maxSelect': 2, 'values': ['work', 'home'],
                  'valueType': 'text', 'options': [{'code': 'work'}, {'code': 'home'}]},
                 {'name': 'location', 'type': 'geoPoint'},
+                {'name': 'cover', 'type': 'file', 'protected': True},
                 {'name': 'attachments', 'type': 'file', 'maxSelect': 2}
             ]}, admin, method='PATCH')
             env_diff = api('/api/sync/v1/admin/environment/schema-diff', token=admin)
@@ -175,14 +176,27 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
             assert columns['labels']['logical_type'] == 'enum_text_array'
             assert columns['related']['logical_type'] == 'relation_array'
             assert columns['tags']['type'] == 'json'
-            assert not columns['_created_by']['writable']
+            assert '_created_by' not in columns  # Hidden system fields stay out of exported models.
+            assert columns['cover']['logical_type'] == 'file' and columns['cover']['writable']
+            assert columns['attachments']['logical_type'] == 'file_array' and columns['attachments']['writable']
+            assert columns['labels']['field']['options'][0]['code'] == 'work'
+            assert projected['id'] == notes['id']
+            manifest_path = pathlib.Path(data) / 'pebble.schema.json'
+            manifest_path.write_text(json.dumps(schema))
+            for language in ('swift', 'rust'):
+                export = api('/api/sync-rules/v1/client-schema?language=' + language, token=admin)
+                source = subprocess.check_output([str(binary), 'models', 'generate', '--schema', str(manifest_path),
+                                                  '--language', language], text=True)
+                assert export['source'] == source
+                assert 'class Note' in source if language == 'swift' else 'struct Note' in source
+                (pathlib.Path(data) / export['filename']).write_text(source)
             test_env = dict(os.environ, SYNC_E2E_URL=base, SYNC_E2E_PASSWORD=user_password, SYNC_E2E_CREDENTIALS=json.dumps(auth), SYNC_E2E_EVENTS_CREDENTIALS=json.dumps(events_auth), SYNC_E2E_PRINCIPAL=auth['record']['collectionId']+':'+auth['record']['id'], SYNC_E2E_ADMIN=admin, CLANG_MODULE_CACHE_PATH='/private/tmp/sync-clang-cache')
             if args.ios_simulator:
                 simulator_env = dict(os.environ)
                 for key, value in test_env.items():
                     if key.startswith('SYNC_E2E_'):
                         simulator_env['TEST_RUNNER_' + key] = value
-                command = ['xcodebuild', '-scheme', 'PebbleSDK', '-sdk', 'iphonesimulator', '-destination',
+                command = ['xcodebuild', '-skipPackageUpdates', '-scheme', 'PebbleSDK', '-destination',
                            'platform=iOS Simulator,id=' + args.ios_simulator,
                            '-parallel-testing-enabled', 'NO', '-quiet', 'test']
                 subprocess.run(command, cwd=root / 'sdk/ios', env=simulator_env, check=True)
@@ -191,6 +205,13 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
                 subprocess.run(['swift', 'test', '--package-path', 'sdk/ios', '--filter',
                                 os.environ.get('PEBBLE_SWIFT_TEST_FILTER', 'testRealServer')],
                                cwd=root, env=test_env, check=True)
+                products = pathlib.Path(subprocess.check_output(
+                    ['swift', 'build', '--package-path', 'sdk/ios', '--show-bin-path'], cwd=root, text=True).strip())
+                subprocess.run([
+                    'swiftc', '-typecheck', '-swift-version', '6', '-target', os.uname().machine + '-apple-macosx14.0',
+                    '-I', str(products), '-I', str(products / 'include'), '-load-plugin-executable',
+                    str(products / 'PebbleMacros') + '#PebbleMacros', str(pathlib.Path(data) / 'AppModels.swift')
+                ], cwd=root, check=True)
             if args.android_serial:
                 android = root / 'dome/android'
                 subprocess.run(['./gradlew', 'assembleDebug', 'assembleDebugAndroidTest'], cwd=android, check=True)

@@ -110,6 +110,7 @@ func compileConfig(ctx context.Context, tx *sql.Tx, content []byte) (*streams.Pl
 	if err != nil {
 		return nil, err
 	}
+	modelShapes := map[string]map[string]streams.Column{}
 	patterns := make(map[string]bool, len(plan.Tables)+len(plan.Indexes)+len(plan.Events))
 	for key := range plan.Tables {
 		patterns[key] = true
@@ -141,6 +142,26 @@ func compileConfig(ctx context.Context, tx *sql.Tx, content []byte) (*streams.Pl
 				return nil
 			}
 			for _, query := range plan.Tables[pattern] {
+				name := query.OutputTableFor(table)
+				shape := query.ProjectedColumns(columns)
+				if old, ok := modelShapes[name]; ok {
+					partial := len(old) != len(shape)
+					for field, c := range shape {
+						prior, exists := old[field]
+						if !exists {
+							partial = true
+							continue
+						}
+						if prior.LogicalType != c.LogicalType || clientColumnType(prior) != clientColumnType(c) || prior.RelationTarget != c.RelationTarget {
+							return nil, fmt.Errorf("同步字段 %s.%s 在不同规则中类型或关联目标不一致", name, field)
+						}
+					}
+					if partial {
+						plan.Warnings = append(plan.Warnings, fmt.Sprintf("%s 的不同投影仅将共有字段导出为完整模型", name))
+					}
+				} else {
+					modelShapes[name] = shape
+				}
 				if err := validate(query.Projection(table, columns)); err != nil {
 					return nil, err
 				}

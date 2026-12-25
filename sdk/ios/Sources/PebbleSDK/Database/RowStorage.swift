@@ -60,7 +60,7 @@ actor RowStorage {
         return store
     }
 
-    private func replica(_ scope: RowScope) async throws -> PebbleReplica {
+    func replica(_ scope: RowScope) async throws -> PebbleReplica {
         guard !isClosed else { throw CancellationError() }
         guard let generation = scope.generation else { throw PebbleError.unauthenticated }
         do { return try await auth.service().replicaFor(generation: generation) }
@@ -89,7 +89,7 @@ actor RowStorage {
             if scope.storage == .account, try await auth.activeGeneration() != scope.generation {
                 throw PebbleError.accountMismatch
             }
-            let rows = result.map(rowsFromNative)
+            let rows = result.map { rowsFromNative($0, replica: synced) }
             for (step, result) in zip(steps, rows) { try step.checkCardinality(result.count) }
             return rows
         } catch { throw translate(error) }
@@ -100,12 +100,13 @@ actor RowStorage {
         if scope.storage == .synced {
             let replica = try await replica(scope)
             let token = SqlCancellation()
-            let native = try steps.map { try $0.nativeStep() }
+            var sources: [AssetSource] = []
+            let native = try steps.map { try $0.assetStep(&sources) }
             do {
                 let result = try await withTaskCancellationHandler {
-                    try await replica.writeSteps(steps: native, cancel: token)
+                    try await replica.writeAssetSteps(steps: native, cancel: token, assets: sources)
                 } onCancel: { token.cancel() }
-                return .init(results: result.results.map(rowsFromNative),
+                return .init(results: result.results.map { rowsFromNative($0, replica: replica) },
                              transactionID: result.transaction == 0 ? nil : result.transaction,
                              changedRows: result.changedRows)
             } catch { throw translate(error) }
@@ -139,7 +140,7 @@ actor RowStorage {
                 defer { observer.cancel() }
                 do {
                     while !Task.isCancelled, let result = try await observer.next() {
-                        output.yield(result.flatMap(rowsFromNative))
+                        output.yield(result.flatMap { rowsFromNative($0, replica: synced) })
                     }
                     output.finish()
                 } catch { output.finish(throwing: translate(error)) }

@@ -123,7 +123,8 @@ impl Schema {
                 let representation = match column.logical_type.as_deref() {
                     Some("enum_int" | "bool") => matches!(column.data_type, ColumnType::Integer),
                     Some(
-                        "enum_text" | "enum_int_array" | "enum_text_array" | "date" | "relation",
+                        "file" | "enum_text" | "enum_int_array" | "enum_text_array" | "date"
+                        | "relation",
                     ) => matches!(column.data_type, ColumnType::Text),
                     Some("json" | "geo" | "relation_array" | "file_array") => {
                         matches!(column.data_type, ColumnType::Json)
@@ -390,16 +391,29 @@ impl Replica {
         steps: Vec<crate::query::Step>,
         cancel: CancellationToken,
     ) -> Result<(Counter, crate::WriteResult), ReplicaError> {
+        self.write_asset_rows(steps, cancel, Vec::new()).await
+    }
+
+    pub async fn write_asset_rows(
+        &self,
+        steps: Vec<crate::query::Step>,
+        cancel: CancellationToken,
+        inputs: Vec<super::AssetInput>,
+    ) -> Result<(Counter, crate::WriteResult), ReplicaError> {
         self.ensure_account()?;
         if steps.is_empty() {
             return Err(Error::InvalidArgument("事务不能为空".into()).into());
         }
         let account = self.account.clone();
         let client = self.client_id.clone();
-        Ok(self
+        let inputs = self.prepare_files(inputs, cancel.clone()).await?;
+        let has_sources = !inputs.is_empty();
+        let result = self
             .db
             .tracked_sync_transaction(super::outbox::VISIBLE_CHANGES, move |tx| {
+                let mut dependencies = std::collections::BTreeSet::new();
                 let mut edits = Vec::new();
+                let mut catalog = None;
                 let mut results = Vec::new();
                 for step in steps {
                     if account.is_cancelled() {
@@ -439,7 +453,7 @@ impl Replica {
                         }
                         crate::query::Step::Query(mut query) => {
                             query.require_write_shape()?;
-                            schema_fields(tx, &mut query)?;
+                            let table = schema_fields(tx, &mut query, &mut catalog)?;
                             let action = match query.action.as_str() {
                                 "insert" => Action::Insert,
                                 "upsert" => Action::Upsert,
@@ -479,7 +493,7 @@ impl Replica {
                                 } else {
                                     None
                                 };
-                            for (id, fields) in rows {
+                            for (id, mut fields) in rows {
                                 if account.is_cancelled() {
                                     return Err(Error::AccountMismatch);
                                 }
@@ -493,6 +507,25 @@ impl Replica {
                                         query.table
                                     )));
                                 }
+                                apply_increments(&table, previous.as_ref(), &mut fields, &query.increments)?;
+                                let mut preconditions = Map::new();
+                                if query.model {
+                                    collect_dependencies(&query, &fields, &mut dependencies);
+                                    if matches!(action, Action::Update | Action::Delete) {
+                                        if let Some(row) = previous.as_ref() {
+                                            preconditions = guarded_fields(&table, row, &fields, action);
+                                            wire_values(tx, &query.table, &mut preconditions, action)?;
+                                        }
+                                    }
+                                }
+                                let original = super::assets::resolve(
+                                    tx,
+                                    &table,
+                                    &id,
+                                    previous.as_ref(),
+                                    &mut fields,
+                                    &inputs,
+                                )?;
                                 let values = if matches!(action, Action::Delete) {
                                     previous = None;
                                     None
@@ -512,7 +545,9 @@ impl Replica {
                                     collection: query.table.clone(),
                                     row_id: id,
                                     values,
-                                    previous: None,
+                                    previous: original,
+                                    preconditions,
+                                    merge_relations: query.merge_relations.clone(),
                                     metadata: None,
                                 });
                             }
@@ -540,7 +575,17 @@ impl Replica {
                 let counter = if edits.is_empty() {
                     Counter(0)
                 } else {
-                    super::outbox::enqueue(tx, client, edits)?
+                    let id = super::outbox::enqueue(tx, client, edits)?;
+                    for (name, row) in dependencies {
+                        tx.execute("INSERT OR IGNORE INTO _pebble_dependencies
+                            SELECT ?1, e.tx FROM _pebble_replica_edits e JOIN _pebble_replica_outbox o ON e.tx=o.id
+                            WHERE e.name=?2 AND e.id=?3 AND e.action='PUT' AND e.tx<?1 AND o.uploaded=0",
+                            params![id.0,name,row])?;
+                    }
+                    if !inputs.is_empty() {
+                        tx.execute("UPDATE _pebble_asset_local SET tx=? WHERE tx=0", [id.0])?;
+                    }
+                    id
                 };
                 Ok((
                     counter,
@@ -550,7 +595,13 @@ impl Replica {
                     },
                 ))
             })
-            .await?)
+            .await;
+        if (result.is_err() && has_sources) || matches!(&result, Ok((Counter(0), _))) {
+            self.db
+                .sync_transaction(|tx| super::assets::sweep(tx, true))
+                .await?;
+        }
+        Ok(result?)
     }
 
     pub async fn query(&self, statements: Vec<SqlStatement>) -> Result<Snapshot, ReplicaError> {
@@ -569,7 +620,111 @@ impl Replica {
     }
 }
 
-fn visible_data(
+fn apply_increments(
+    table: &Table,
+    previous: Option<&Map<String, Value>>,
+    fields: &mut Map<String, Value>,
+    increments: &Map<String, Value>,
+) -> crate::Result<()> {
+    for (name, delta) in increments {
+        let column = table
+            .columns
+            .iter()
+            .find(|c| {
+                &c.name == name
+                    && c.writable != Some(false)
+                    && c.logical_type.is_none()
+                    && matches!(c.data_type, ColumnType::Integer | ColumnType::Real)
+            })
+            .ok_or_else(|| Error::InvalidArgument(format!("无效的数值字段：{name}")))?;
+        let current = previous
+            .and_then(|v| v.get(name))
+            .ok_or_else(|| Error::InvalidArgument(format!("数值字段为空：{name}")))?;
+        let value = if matches!(column.data_type, ColumnType::Integer) {
+            current
+                .as_i64()
+                .zip(delta.as_i64())
+                .and_then(|(a, b)| a.checked_add(b))
+                .map(Value::from)
+        } else {
+            current
+                .as_f64()
+                .zip(delta.as_f64())
+                .map(|(a, b)| a + b)
+                .filter(|x| x.is_finite())
+                .map(Value::from)
+        }
+        .ok_or_else(|| Error::InvalidArgument(format!("增量无效或溢出：{name}")))?;
+        fields.insert(name.clone(), value);
+    }
+    Ok(())
+}
+
+fn collect_dependencies(
+    query: &crate::query::Query,
+    fields: &Map<String, Value>,
+    dependencies: &mut std::collections::BTreeSet<(String, String)>,
+) {
+    for relation in query
+        .relations
+        .iter()
+        .filter(|rel| rel.source == query.table)
+    {
+        if let Some(value) = fields.get(&relation.field) {
+            let links = value
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(std::slice::from_ref(value));
+            for link in links.iter().filter_map(Value::as_str) {
+                dependencies.insert((relation.target.clone(), link.to_owned()));
+            }
+        }
+    }
+}
+
+fn guarded_fields(
+    table: &Table,
+    row: &Map<String, Value>,
+    fields: &Map<String, Value>,
+    action: Action,
+) -> Map<String, Value> {
+    let files = table
+        .columns
+        .iter()
+        .filter(|c| matches!(c.logical_type.as_deref(), Some("file" | "file_array")))
+        .map(|c| c.name.as_str())
+        .collect::<Vec<_>>();
+    let edited = if matches!(action, Action::Delete) {
+        row
+    } else {
+        fields
+    };
+    let mut result = pebble_model::guard_fields(row, edited, &files);
+    for column in &table.columns {
+        if edited.contains_key(&column.name)
+            && column.writable != Some(false)
+            && !files.contains(&column.name.as_str())
+        {
+            result.entry(column.name.clone()).or_insert_with(|| {
+                match column.logical_type.as_deref() {
+                    Some("relation_array" | "enum_int_array" | "enum_text_array") => {
+                        Value::Array(vec![])
+                    }
+                    _ => Value::Null,
+                }
+            });
+        }
+    }
+    result.retain(|k, _| {
+        table
+            .columns
+            .iter()
+            .any(|c| c.name == *k && c.writable != Some(false))
+    });
+    result
+}
+
+pub(super) fn visible_data(
     tx: &Transaction<'_>,
     table: &str,
     id: &str,
@@ -584,14 +739,21 @@ fn visible_data(
         .transpose()
 }
 
-fn schema_fields(tx: &Transaction<'_>, query: &mut crate::query::Query) -> crate::Result<()> {
+fn schema_fields(
+    tx: &Transaction<'_>,
+    query: &mut crate::query::Query,
+    catalog: &mut Option<Schema>,
+) -> crate::Result<Table> {
     crate::query::identifier(&query.table)?;
-    let raw: String = tx.query_row(
-        "SELECT schema FROM _pebble_projection_catalog WHERE singleton=1",
-        [],
-        |row| row.get(0),
-    )?;
-    let schema: Schema = serde_json::from_str(&raw).map_err(|e| Error::Database(e.to_string()))?;
+    if catalog.is_none() {
+        let raw: String = tx.query_row(
+            "SELECT schema FROM _pebble_projection_catalog WHERE singleton=1",
+            [],
+            |row| row.get(0),
+        )?;
+        *catalog = Some(serde_json::from_str(&raw).map_err(|e| Error::Database(e.to_string()))?);
+    }
+    let schema = catalog.as_ref().ok_or(Error::UnsupportedFormat)?;
     let table = schema
         .tables
         .iter()
@@ -637,6 +799,9 @@ fn schema_fields(tx: &Transaction<'_>, query: &mut crate::query::Query) -> crate
                 table.name
             )));
         }
+        if matches!(column.logical_type.as_deref(), Some("file" | "file_array")) {
+            continue;
+        }
         let array = |value: &Value, valid: fn(&Value) -> bool| {
             value
                 .as_array()
@@ -673,7 +838,7 @@ fn schema_fields(tx: &Transaction<'_>, query: &mut crate::query::Query) -> crate
             *value = Value::String(value.to_string());
         }
     }
-    Ok(())
+    Ok(table.clone())
 }
 
 pub(super) const SCHEMA: &str = "
@@ -759,6 +924,8 @@ fn captured(tx: &Transaction<'_>) -> crate::Result<Vec<Mutation>> {
                 )
             },
             previous: None,
+            preconditions: Default::default(),
+            merge_relations: Vec::new(),
             metadata: None,
         });
     }
