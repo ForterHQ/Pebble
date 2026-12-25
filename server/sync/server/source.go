@@ -399,14 +399,15 @@ func annotateClientColumns(ctx context.Context, tx *sql.Tx, table string, column
 		return err
 	}
 	var schema []struct {
-		ID           string
-		Protected    bool
-		Name         string
-		Type         string
-		ValueType    string
-		MaxSelect    int
-		Hidden       bool
-		CollectionID string `json:"collectionId"`
+		ID            string
+		Protected     bool
+		RelationCount bool
+		Name          string
+		Type          string
+		ValueType     string
+		MaxSelect     int
+		Hidden        bool
+		CollectionID  string `json:"collectionId"`
 	}
 	if err := json.Unmarshal([]byte(fields), &schema); err != nil {
 		return err
@@ -451,7 +452,7 @@ func annotateClientColumns(ctx context.Context, tx *sql.Tx, table string, column
 			}
 			columns[i].ClientWritable = !system && collectionType == "base" && table != "users" &&
 				field.Name != "id" && field.Name != CreatedByField && !field.Hidden &&
-				field.Type != "password" && field.Type != "autodate"
+				field.Type != "password" && field.Type != "autodate" && !field.RelationCount
 			break
 		}
 	}

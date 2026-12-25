@@ -715,6 +715,17 @@ func onCollectionDeleteExecute(e *CollectionEvent) error {
 	txErr := e.App.RunInTransaction(func(txApp App) error {
 		e.App = txApp
 
+		previousCounters, err := relationCounters(txApp, nil, false)
+		if err != nil {
+			return err
+		}
+		nextCounters, err := relationCounters(txApp, e.Collection, true)
+		if err != nil {
+			return err
+		}
+		if err = dropChangedRelationCounters(txApp, previousCounters, nextCounters); err != nil {
+			return err
+		}
 		// delete the related view or records table
 		if e.Collection.IsView() {
 			if err := txApp.DeleteView(e.Collection.Name); err != nil {
@@ -733,8 +744,10 @@ func onCollectionDeleteExecute(e *CollectionEvent) error {
 			}
 		}
 
-		// delete
-		return e.Next()
+		if err := e.Next(); err != nil {
+			return err
+		}
+		return resetDetachedRelationCounters(txApp, previousCounters, nextCounters)
 	})
 
 	e.App = originalApp
@@ -917,6 +930,18 @@ func onCollectionSaveExecute(e *CollectionEvent) error {
 			e.Collection.Fields = viewFields
 		}
 
+		previousCounters, err := relationCounters(txApp, nil, false)
+		if err != nil {
+			return err
+		}
+		nextCounters, err := relationCounters(txApp, e.Collection, false)
+		if err != nil {
+			return err
+		}
+		if err = dropChangedRelationCounters(txApp, previousCounters, nextCounters); err != nil {
+			return err
+		}
+
 		// save the Collection model
 		if err := e.Next(); err != nil {
 			return err
@@ -930,7 +955,10 @@ func onCollectionSaveExecute(e *CollectionEvent) error {
 			}
 		}
 
-		return nil
+		if err := resetDetachedRelationCounters(txApp, previousCounters, nextCounters); err != nil {
+			return err
+		}
+		return installChangedRelationCounters(txApp, previousCounters, nextCounters)
 	})
 	e.App = originalApp
 

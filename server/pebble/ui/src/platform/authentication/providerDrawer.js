@@ -61,7 +61,12 @@ export function openProviderDrawer(provider, send, reload, enable = false) {
             ),
         );
         if (key === "apple" && provider.android_ready) {
-            fields.push(t.p({ className: "auth-inline-note" }, "Android 网页登录已配置。仅接入 Android 时，可留空 iOS 登录凭据。"));
+            fields.push(
+                t.p(
+                    { className: "auth-inline-note" },
+                    "Android 网页登录已配置。仅接入 Android 时，可留空 iOS 登录凭据。",
+                ),
+            );
         }
         if (key === "google") {
             fields.push(

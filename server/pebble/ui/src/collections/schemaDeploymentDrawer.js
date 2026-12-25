@@ -1,3 +1,5 @@
+import { clientModelExport } from "./clientModelExport";
+
 const ENDPOINT = "/api/sync/v1/admin/environment/schema-diff";
 const DEPLOY_ENDPOINT = "/api/sync/v1/admin/environment/schema-deploy";
 
@@ -43,7 +45,7 @@ export function schemaDeploymentDrawer() {
                 onclick: open,
             },
             t.i({ className: "ri-upload-cloud-2-line", ariaHidden: true }),
-            t.span({ textContent: "部署数据库结构变更" }),
+            t.span({ textContent: "部署" }),
         ),
         () =>
             state.open
@@ -59,13 +61,13 @@ export function schemaDeploymentDrawer() {
                             className: "schema-deploy-drawer",
                             role: "dialog",
                             ariaModal: "true",
-                            ariaLabel: "部署数据库结构变更",
+                            ariaLabel: "部署",
                         },
                         t.header(
                             { className: "schema-deploy-header" },
                             t.div(
                                 null,
-                                t.h2(null, "部署数据库结构变更"),
+                                t.h2(null, "部署"),
                                 t.p(
                                     { className: "txt-hint" },
                                     "比较开发环境与生产环境的数据库结构。只部署结构，不复制记录或文件。",
@@ -145,10 +147,11 @@ export function schemaDeploymentDrawer() {
                                     state.loading || state.deploying || !state.diff?.changes?.length
                                     || state.diff?.changes?.some(change => !change.deployable),
                                 onclick: deploy,
-                            }, "部署到线上"),
+                            }, "部署"),
                         ),
                     ),
                 )
                 : null,
+        clientModelExport(),
     ];
 }

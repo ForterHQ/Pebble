@@ -442,8 +442,13 @@ impl Replica {
     }
 }
 
-pub(super) const LOCAL_CHANGES: &[&str] = &["_pebble_replica_local", "_pebble_replica_outbox"];
+pub(super) const LOCAL_CHANGES: &[&str] = &[
+    "_pebble_replica_read",
+    "_pebble_replica_local",
+    "_pebble_replica_outbox",
+];
 pub(super) const VISIBLE_CHANGES: &[&str] = &[
+    "_pebble_replica_read",
     "_pebble_replica_visible",
     "_pebble_replica_local",
     "_pebble_replica_outbox",

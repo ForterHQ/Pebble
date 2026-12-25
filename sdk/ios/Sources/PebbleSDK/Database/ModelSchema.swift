@@ -26,7 +26,12 @@ public macro Index() = #externalMacro(module: "PebbleMacros", type: "MarkerMacro
 public macro Relation(_ name: String? = nil) = #externalMacro(module: "PebbleMacros", type: "MarkerMacro")
 /// 从目标模型的正向关联创建反向查询。
 @attached(peer)
-public macro Backlink<T, V>(_ field: KeyPath<T, V>) = #externalMacro(module: "PebbleMacros", type: "MarkerMacro")
+public macro Backlink<T: PebbleEntity, O: PebbleEntity>(_ field: KeyPath<T, ToOne<O>>, count: AnyKeyPath? = nil) = #externalMacro(module: "PebbleMacros", type: "MarkerMacro")
+/// 从包含两个单关联的中间模型查询关联目标。
+@attached(peer)
+public macro Through<E: PebbleEntity, O: PebbleEntity, T: PebbleEntity>(
+    _ owner: KeyPath<E, ToOne<O>>, target: KeyPath<E, ToOne<T>>, count: AnyKeyPath? = nil
+) = #externalMacro(module: "PebbleMacros", type: "MarkerMacro")
 /// 使用 Rust 管理的附件存储。
 @attached(peer)
 public macro File(_ name: String? = nil) = #externalMacro(module: "PebbleMacros", type: "MarkerMacro")
@@ -65,7 +70,6 @@ public enum ModelKind: String, Sendable {
     case enumIntArray = "enum_int_array"
     case enumTextArray = "enum_text_array"
     case relation
-    case relationArray = "relation_array"
     case file
     case fileArray = "file_array"
 
@@ -73,7 +77,7 @@ public enum ModelKind: String, Sendable {
         switch self {
         case .integer, .enumInt, .bool: return .integer
         case .number: return .real
-        case .json, .geo, .relationArray, .fileArray: return .json
+        case .json, .geo, .fileArray: return .json
         default: return .text
         }
     }
@@ -159,25 +163,37 @@ public struct ModelSchema: Sendable {
     let table: String
     let fields: [ModelColumn]
     let indexes: [[String]]
-    public init(table: String, fields: [ModelColumn], indexes: [[String]]) {
+    let collections: [ModelCollection]
+    public init(table: String, fields: [ModelColumn], indexes: [[String]], collections: [ModelCollection] = []) {
         self.table = table
         self.fields = fields
-        self.indexes = indexes + fields.filter(\.indexed).map { [$0.name] }
+        self.indexes = indexes + fields.filter { $0.indexed || $0.kind == .relation }.map { [$0.name] }
+        self.collections = collections
     }
     func column(_ path: AnyKeyPath) -> ModelColumn? { fields.first { $0.path == path } }
     func field(_ name: String) -> ModelColumn? { fields.first { $0.name == name } }
 
-    var syncTable: SyncTable { .table(table, columns: fields.map(\.syncColumn), indexes: indexes) }
-    var localTable: LocalSchema.Table {
+    var projection: String { (["id"] + fields.map(\.name)).joined(separator: ",") }
+
+    func syncTable(adding indexes: [[String]]) -> SyncTable {
+        .table(table, columns: fields.map(\.syncColumn), indexes: mergedIndexes(indexes))
+    }
+
+    func mergedIndexes(_ extra: [[String]]) -> [[String]] {
+        (indexes + extra).reduce(into: []) { result, columns in
+            if !result.contains(columns) { result.append(columns) }
+        }
+    }
+
+    func localTable(adding indexes: [[String]]) -> LocalSchema.Table {
         .table(
             table,
             columns: fields.map {
                 .init(
                     name: $0.name, type: $0.kind.local, required: !$0.optional && $0.writable,
-                    value: $0.kind == .relationArray ? .array([]) : nil,
-                    fieldID: $0.fieldID, target: $0.target?.tableName,
+                    value: nil, fieldID: $0.fieldID, target: $0.target?.tableName,
                     deleteRule: $0.target == nil ? nil : $0.deleteRule.rawValue)
-            }, indexes: indexes)
+            }, indexes: mergedIndexes(indexes))
     }
 }
 

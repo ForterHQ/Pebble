@@ -1,4 +1,4 @@
-import{t as e}from"./index-DdxPZX4E.js";import{t as n}from"./expandInfo-BqTfpZW5.js";import{t as r}from"./fieldsInfo-C0057ldE.js";function i(i){let a=i.passwordAuth?.identityFields||[],o=a.length==0?`NONE`:`YOUR_`+a.join(`_OR_`).toUpperCase(),s={collectionId:i.id,collectionName:i.name},c=[{title:200,value:JSON.stringify({token:`...JWT...`,record:Object.assign(s,app.utils.getDummyFieldsData(i))},null,2)},{title:400,value:`
+import{t as e}from"./index-Dqz8jG94.js";import{t as n}from"./expandInfo-BqTfpZW5.js";import{t as r}from"./fieldsInfo-C0057ldE.js";function i(i){let a=i.passwordAuth?.identityFields||[],o=a.length==0?`NONE`:`YOUR_`+a.join(`_OR_`).toUpperCase(),s={collectionId:i.id,collectionName:i.name},c=[{title:200,value:JSON.stringify({token:`...JWT...`,record:Object.assign(s,app.utils.getDummyFieldsData(i))},null,2)},{title:400,value:`
                 {
                   "status": 400,
                   "message": "Failed to authenticate.",

@@ -100,6 +100,7 @@ impl Replica {
             .sync_transaction(move |tx| {
                 tx.execute_batch(SCHEMA)?;
                 tx.execute_batch(super::outbox::SCHEMA)?;
+                super::projection::install_read_projection(tx)?;
                 tx.execute_batch(super::assets::SCHEMA)?;
                 super::assets::sweep(tx,true)?;
                 tx.execute_batch(super::profiles::SCHEMA)?;

@@ -20,6 +20,7 @@ export function input(props) {
                 type: "number",
                 id: uniqueId,
                 step: "any",
+                disabled: () => !!props.field.relationCount,
                 name: () => props.field.name,
                 required: () => props.field.required,
                 min: () => props.field.min,

@@ -97,6 +97,13 @@ type RelationField struct {
 	// If MinSelect is set, MaxSelect must be at least >= MinSelect.
 	MaxSelect int `form:"maxSelect" json:"maxSelect"`
 
+	// BacklinkName controls the reverse property generated in the client model.
+	BacklinkName string `form:"backlinkName" json:"backlinkName,omitempty"`
+	// BacklinkThrough optionally selects another single relation on this collection by field ID.
+	BacklinkThrough string `form:"backlinkThrough" json:"backlinkThrough,omitempty"`
+	// BacklinkCount identifies a database-maintained integer field on the owning collection.
+	BacklinkCount string `form:"backlinkCount" json:"backlinkCount,omitempty"`
+
 	// Required will require the field value to be non-empty.
 	Required bool `form:"required" json:"required"`
 }
@@ -238,6 +245,23 @@ func (f *RelationField) ValidateValue(ctx context.Context, app App, record *Reco
 
 // ValidateSettings implements [Field.ValidateSettings] interface method.
 func (f *RelationField) ValidateSettings(ctx context.Context, app App, collection *Collection) error {
+	if f.BacklinkName != "" || f.BacklinkThrough != "" || f.BacklinkCount != "" {
+		if f.IsMultiple() {
+			return validation.Errors{"backlinkName": validation.NewError("validation_backlink_cardinality", "反向关联配置仅适用于单关联")}
+		}
+		if f.BacklinkName == "" {
+			return validation.Errors{"backlinkName": validation.ErrRequired}
+		}
+		if err := DefaultFieldNameValidationRule(f.BacklinkName); err != nil {
+			return validation.Errors{"backlinkName": err}
+		}
+		if f.BacklinkThrough != "" {
+			target, ok := collection.Fields.GetById(f.BacklinkThrough).(*RelationField)
+			if !ok || target.GetId() == f.Id || target.IsMultiple() {
+				return validation.Errors{"backlinkThrough": validation.NewError("validation_relation_target", "请选择同一集合的另一单关联字段")}
+			}
+		}
+	}
 	return validation.ValidateStruct(f,
 		validation.Field(&f.Id, validation.By(DefaultFieldIdValidationRule)),
 		validation.Field(&f.Name, validation.By(DefaultFieldNameValidationRule)),

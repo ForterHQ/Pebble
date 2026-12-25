@@ -54,15 +54,11 @@ extension QueryField where T == String {
 
 public struct RelationField<T: PebbleEntity>: Sendable {
     let name: String
-    let many: Bool
-    /// 供宏声明关联字段及其基数。
-    public init(_ name: String, many: Bool) {
-        self.name = name
-        self.many = many
-    }
+    /// 供宏声明单关联字段。
+    public init(_ name: String) { self.name = name }
     public var isNil: ModelPredicate {
         let field = QueryField<String>(name)
-        return field.isNil || (many ? field == "[]" : field.isEmpty)
+        return field.isNil || field.isEmpty
     }
     public var isNotNil: ModelPredicate { !isNil }
     /// 匹配关联目标中任意符合条件的记录。
@@ -72,7 +68,7 @@ public struct RelationField<T: PebbleEntity>: Sendable {
     }
     /// 匹配含有指定成员的记录。
     public func contains(_ item: T) -> ModelPredicate {
-        many ? QueryField<[String]>(name).contains(item.id) : QueryField<String>(name) == item.id
+        QueryField<String>(name) == item.id
     }
     public static func == (lhs: Self, rhs: T) -> ModelPredicate { lhs.contains(rhs) }
 }
@@ -86,6 +82,13 @@ public struct ModelCursor: Sendable {
 }
 public struct ModelPage<M: PebbleEntity> {
     public let items: [M]
+    public let nextCursor: ModelCursor?
+    public let previousCursor: ModelCursor?
+    public let hasMore: Bool
+}
+
+public struct ModelIDPage: Sendable {
+    public let items: [String]
     public let nextCursor: ModelCursor?
     public let previousCursor: ModelCursor?
     public let hasMore: Bool
@@ -122,6 +125,7 @@ public struct ModelChanges<M: PebbleEntity> {
         self.scope = scope
         plan = RowPlan(table: M.tableName)
         plan.model = true
+        plan.columns = M.modelSchema.projection
         plan.blobs = M.modelSchema.fields.filter { $0.kind == .blob }.map(\.name)
         if scope.storage != .synced {
             for model in database.models.values.sorted(by: { $0.tableName < $1.tableName }) {
@@ -129,8 +133,7 @@ public struct ModelChanges<M: PebbleEntity> {
                     guard let target = field.target else { continue }
                     plan.relations.append(
                         .init(
-                            field.name, from: model.tableName, field: field.name, to: target.tableName,
-                            many: field.kind == .relationArray))
+                            field.name, from: model.tableName, field: field.name, to: target.tableName))
                 }
             }
         }
@@ -162,8 +165,8 @@ public struct ModelChanges<M: PebbleEntity> {
     public func limit(_ n: UInt32) -> Self { changing { $0.plan.limit = n } }
     /// 跳过指定数量的记录。
     public func offset(_ n: UInt32) -> Self { changing { $0.plan.offset = n } }
-    /// 预加载单关联或多关联，保留原始 ID 顺序。
-    public func include<V>(_ path: KeyPath<M, V>) -> Self {
+    /// 预加载单关联。
+    public func include<T: PebbleEntity>(_ path: KeyPath<M, ToOne<T>>) -> Self {
         changing {
             guard let column = M.modelSchema.column(path), column.target != nil else {
                 throw ModelError.invalidQuery("需要关联字段")
@@ -171,15 +174,8 @@ public struct ModelChanges<M: PebbleEntity> {
             $0.includes.append([column])
         }
     }
-    /// 声明需要批量加载的关联路径。
-    public func include<T: PebbleEntity>(_ path: KeyPath<M, T?>, _ build: (inout ModelIncludes<T>) -> Void) -> Self {
-        nested(path, build)
-    }
-    /// 声明需要批量加载的关联路径。
-    public func include<T: PebbleEntity>(_ path: KeyPath<M, [T]>, _ build: (inout ModelIncludes<T>) -> Void) -> Self {
-        nested(path, build)
-    }
-    private func nested<V, T: PebbleEntity>(_ path: KeyPath<M, V>, _ build: (inout ModelIncludes<T>) -> Void) -> Self {
+    /// 声明单关联的嵌套预加载路径。
+    public func include<T: PebbleEntity>(_ path: KeyPath<M, ToOne<T>>, _ build: (inout ModelIncludes<T>) -> Void) -> Self {
         var links = ModelIncludes<T>()
         build(&links)
         return changing {
@@ -189,6 +185,21 @@ public struct ModelChanges<M: PebbleEntity> {
             $0.includes.append(contentsOf: links.paths.isEmpty ? [[column]] : links.paths.map { [column] + $0 })
         }
     }
+
+    /// 在父对象查询的同一快照内读取本地关联计数。
+    public func withCount<T: PebbleEntity>(_ path: KeyPath<M, ToMany<T>>) -> Self {
+        changing {
+            guard let relation = M.modelSchema.collections.first(where: { $0.path == path }) else {
+                throw ModelError.invalidQuery("需要多关联属性")
+            }
+            if try relation.summaryColumn(owner: M.modelSchema) != nil { return }
+            let route = try relation.route(owner: M.modelSchema)
+            if !$0.plan.relation_counts.contains(where: { $0.name == relation.name }) {
+                $0.plan.relation_counts.append(.init(name: relation.name, target_table: T.tableName, route: route))
+            }
+        }
+    }
+
     /// 从上一页的末尾游标继续向后读取。
     public func after(_ cursor: ModelCursor?) -> Self {
         changing {
@@ -258,17 +269,22 @@ public struct ModelChanges<M: PebbleEntity> {
         for path in includes {
             var owners = items.map { $0._record }
             for column in path {
-                try await database.load(owners, field: column)
-                owners = owners.flatMap { ($0.cells[column.name]?.links ?? []).map { $0._record } }
+                owners = try await database.load(owners, field: column)
             }
         }
         return items
     }
     /// 返回当前本地快照对应的实时对象。
-    public func fetch() async throws -> [M] { try await materialize(rows(prepared())) }
+    public func fetch() async throws -> [M] {
+        let request = try prepared()
+        try validateBound(request)
+        return try await materialize(rows(request))
+    }
     /// 无需注册实时对象，适合导出和批量计算。
     public func fetchSnapshots() async throws -> [M.Snapshot] {
-        try await rows(prepared()).map { M._snapshot(try database.readRecord(M.self, row: $0, scope: scope)) }
+        let request = try prepared()
+        try validateBound(request)
+        return try await rows(request).map { M._snapshot(try database.readRecord(M.self, row: $0, scope: scope)) }
     }
     /// 读取第一项，未命中时返回 nil。
     public func first() async throws -> M? { try await limit(Swift.min(1, plan.limit ?? 1)).fetch().first }
@@ -285,9 +301,11 @@ public struct ModelChanges<M: PebbleEntity> {
     }
     /// 忽略分页，统计匹配记录总数。
     public func count() async throws -> Int64 {
-        var query = try prepared()
+        var query = try changing { $0.cursor = nil }.prepared()
         query.count = true
-        guard case .integer(let n) = try await rows(query).first?["count"] else { throw PebbleError.invalidResponse }
+        let result = try await rows(query)
+        if query.membership != nil && result.isEmpty { throw ModelError.recordNotFound }
+        guard case .integer(let n) = result.first?["count"] else { throw PebbleError.invalidResponse }
         return n
     }
     /// 判断是否有符合条件的记录。
@@ -295,6 +313,7 @@ public struct ModelChanges<M: PebbleEntity> {
         var query = try prepared()
         query.limit = 1
         query.columns = "id"
+        query.relation_counts = []
         return try await !rows(query).isEmpty
     }
     private func project<V: Decodable>(_ path: KeyPath<M, V>, op: String?) async throws -> [V] {
@@ -302,6 +321,8 @@ public struct ModelChanges<M: PebbleEntity> {
         let name = try field(path)
         query.columns = name
         query.aggregate = op
+        query.relation_counts = []
+        try validateBound(query)
         let kind = M.modelSchema.field(name)?.kind ?? .text
         return try await rows(query).map { row in
             guard let value = row.values.first else { throw PebbleError.invalidResponse }
@@ -339,11 +360,42 @@ public struct ModelChanges<M: PebbleEntity> {
         try await aggregate(field, "MAX").map { try ModelCodec.decode(V.self, $0) }
     }
 
+    private func validateBound(_ request: RowPlan) throws {
+        if request.membership != nil {
+            guard let limit = request.limit, limit <= 200, request.offset == nil else {
+                throw ModelError.invalidQuery("多关联查询请使用游标分页或指定最多 200 条记录")
+            }
+        }
+    }
+
     /// 使用完整排序键与主键继续查询，避免相同排序值重复。
     public func page(size: UInt32) async throws -> ModelPage<M> {
-        guard size > 0, size < .max, plan.offset == nil else { throw ModelError.invalidQuery("游标分页需要正数大小且不能指定 offset") }
+        let result = try await pageRows(size: size, idsOnly: false)
+        return try await .init(items: materialize(result.rows), nextCursor: result.next, previousCursor: result.previous,
+                               hasMore: result.hasMore)
+    }
+
+    /// 只读取一页主键和游标使用的排序列。
+    public func pageIDs(size: UInt32) async throws -> ModelIDPage {
+        let result = try await pageRows(size: size, idsOnly: true)
+        return try .init(items: result.rows.map { row in
+            guard case .text(let id) = row["id"] else { throw PebbleError.invalidResponse }
+            return id
+        }, nextCursor: result.next, previousCursor: result.previous, hasMore: result.hasMore)
+    }
+
+    private func pageRows(size: UInt32, idsOnly: Bool) async throws -> (
+        rows: [Row], next: ModelCursor?, previous: ModelCursor?, hasMore: Bool
+    ) {
+        guard size > 0, size <= 200, plan.offset == nil else {
+            throw ModelError.invalidQuery("游标分页每页需要 1 至 200 条且不能指定 offset")
+        }
         var q = try prepared()
         if cursor == nil { q.order = ordering }
+        if idsOnly {
+            q.columns = (["id"] + ordering.map(\.field).filter { $0 != "id" }).joined(separator: ",")
+            q.relation_counts = []
+        }
         q.limit = size + 1
         var data = try await rows(q)
         let more = data.count > size
@@ -354,9 +406,7 @@ public struct ModelChanges<M: PebbleEntity> {
         }
         let hasNext = reversePage ? cursor != nil : more
         let hasPrevious = reversePage ? more : cursor != nil
-        return try await .init(
-            items: materialize(data), nextCursor: hasNext ? data.last.map(cursorFor) : nil,
-            previousCursor: hasPrevious ? data.first.map(cursorFor) : nil, hasMore: more)
+        return try (data, hasNext ? data.last.map(cursorFor) : nil, hasPrevious ? data.first.map(cursorFor) : nil, more)
     }
 
     /// 首帧加载完整列表，随后根据已提交的快照刷新。
@@ -365,6 +415,7 @@ public struct ModelChanges<M: PebbleEntity> {
             let task = Task {
                 do {
                     let request = try prepared()
+                    try validateBound(request)
                     let source = try await database.storage.observe(
                         .init(source: .plan(request), scope: scope), scope: scope)
                     for try await rows in source {

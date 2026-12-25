@@ -1,4 +1,4 @@
-import{t as e}from"./index-DdxPZX4E.js";import{t as n}from"./expandInfo-BqTfpZW5.js";import{t as r}from"./fieldsInfo-C0057ldE.js";function i(i){let o=i.createRule===null,s=i.type===`auth`,c=s?[`password`,`verified`,`email`,`emailVisibility`]:[],l=i.fields?.filter(e=>!e.hidden&&e.type!=`autodate`&&!c.includes(e.name))||[],u={collectionId:i.id,collectionName:i.name},d=[{title:200,value:JSON.stringify(Object.assign(u,app.utils.getDummyFieldsData(i)),null,2)},{title:400,value:`
+import{t as e}from"./index-Dqz8jG94.js";import{t as n}from"./expandInfo-BqTfpZW5.js";import{t as r}from"./fieldsInfo-C0057ldE.js";function i(i){let o=i.createRule===null,s=i.type===`auth`,c=s?[`password`,`verified`,`email`,`emailVisibility`]:[],l=i.fields?.filter(e=>!e.hidden&&!e.relationCount&&e.type!=`autodate`&&!c.includes(e.name))||[],u={collectionId:i.id,collectionName:i.name},d=[{title:200,value:JSON.stringify(Object.assign(u,app.utils.getDummyFieldsData(i)),null,2)},{title:400,value:`
                 {
                   "status": 400,
                   "message": "Failed to create record.",

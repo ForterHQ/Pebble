@@ -203,11 +203,9 @@ fn index_ddl(schema: &Schema) -> crate::Result<Vec<(String, String)>> {
             })
             .collect::<crate::Result<Vec<_>>>()?
             .join(",");
-        for backing in ["local", "visible"] {
-            let name = format!("_pebble_index_{backing}_{index}");
-            let ddl = format!("CREATE INDEX {name} ON _pebble_replica_{backing}(name,{fields})");
-            definitions.push((name, ddl));
-        }
+        let name = format!("_pebble_index_read_{index}");
+        let ddl = format!("CREATE INDEX {name} ON _pebble_replica_read(name,{fields})");
+        definitions.push((name, ddl));
     }
     Ok(definitions)
 }
@@ -970,11 +968,63 @@ pub(super) fn wire_values(
     Ok(())
 }
 
+/// Maintain an indexed read projection as base and offline rows change in a transaction.
+pub(super) fn install_read_projection(tx: &Transaction<'_>) -> crate::Result<()> {
+    let installed: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='_pebble_replica_read')",
+        [],
+        |row| row.get(0),
+    )?;
+    if installed {
+        return Ok(());
+    }
+    tx.execute_batch(
+        "CREATE TABLE _pebble_replica_read (
+            name TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(name,id)
+         ) WITHOUT ROWID;
+         INSERT INTO _pebble_replica_read
+         SELECT name,id,data FROM _pebble_replica_local WHERE data IS NOT NULL
+         UNION ALL
+         SELECT base.name,base.id,base.data FROM _pebble_replica_visible AS base
+         WHERE NOT EXISTS(SELECT 1 FROM _pebble_replica_local local WHERE local.name=base.name AND local.id=base.id);",
+    )?;
+    // Both source tables preserve their keys on update.
+    let upsert = "ON CONFLICT(name,id) DO UPDATE SET data=excluded.data
+                  WHERE excluded.data IS NOT _pebble_replica_read.data";
+    for event in ["INSERT", "UPDATE"] {
+        tx.execute_batch(&format!(
+            "CREATE TRIGGER _pebble_read_visible_{event} AFTER {event} ON _pebble_replica_visible
+             WHEN NOT EXISTS(SELECT 1 FROM _pebble_replica_local WHERE name=NEW.name AND id=NEW.id)
+             BEGIN
+                 INSERT INTO _pebble_replica_read(name,id,data) VALUES(NEW.name,NEW.id,NEW.data) {upsert};
+             END;
+             CREATE TRIGGER _pebble_read_local_{event} AFTER {event} ON _pebble_replica_local
+             BEGIN
+                 DELETE FROM _pebble_replica_read WHERE name=NEW.name AND id=NEW.id AND NEW.data IS NULL;
+                 INSERT INTO _pebble_replica_read(name,id,data)
+                     SELECT NEW.name,NEW.id,NEW.data WHERE NEW.data IS NOT NULL {upsert};
+             END;"
+        ))?;
+    }
+    tx.execute_batch(&format!(
+        "CREATE TRIGGER _pebble_read_visible_DELETE AFTER DELETE ON _pebble_replica_visible
+         WHEN NOT EXISTS(SELECT 1 FROM _pebble_replica_local WHERE name=OLD.name AND id=OLD.id)
+         BEGIN
+             DELETE FROM _pebble_replica_read WHERE name=OLD.name AND id=OLD.id;
+         END;
+         CREATE TRIGGER _pebble_read_local_DELETE AFTER DELETE ON _pebble_replica_local
+         BEGIN
+             DELETE FROM _pebble_replica_read WHERE name=OLD.name AND id=OLD.id
+                 AND NOT EXISTS(SELECT 1 FROM _pebble_replica_visible WHERE name=OLD.name AND id=OLD.id);
+             INSERT INTO _pebble_replica_read(name,id,data)
+                 SELECT name,id,data FROM _pebble_replica_visible WHERE name=OLD.name AND id=OLD.id {upsert};
+         END;"
+    ))?;
+    Ok(())
+}
+
 pub(super) fn visible_rows(collection: &str) -> String {
-    format!("SELECT id,data FROM _pebble_replica_local WHERE name={collection} AND data IS NOT NULL
-             UNION ALL
-             SELECT base.id,base.data FROM _pebble_replica_visible base WHERE base.name={collection}
-             AND NOT EXISTS (SELECT 1 FROM _pebble_replica_local local WHERE local.name=base.name AND local.id=base.id)")
+    format!("SELECT id,data FROM _pebble_replica_read WHERE name={collection}")
 }
 
 pub(super) fn json_path(field: &str) -> crate::Result<String> {
@@ -995,4 +1045,89 @@ fn validate_name(name: &str) -> crate::Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod read_projection_tests {
+    use super::*;
+    use crate::query::Query;
+
+    #[test]
+    fn indexed_relation_pages_apply_overlay_and_replace_authorized_rows() -> crate::Result<()> {
+        let mut connection = rusqlite::Connection::open_in_memory()?;
+        let tx = connection.transaction()?;
+        tx.execute_batch(super::super::outbox::SCHEMA)?;
+        tx.execute_batch(
+            "CREATE TABLE _pebble_replica_visible (
+                 name TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(name,id)
+             ) WITHOUT ROWID;
+             INSERT INTO _pebble_replica_visible VALUES ('groups','g','{}');",
+        )?;
+        install_read_projection(&tx)?;
+        tx.execute_batch(
+            "CREATE VIEW groups AS SELECT id FROM _pebble_replica_read WHERE name='groups';
+             CREATE VIEW members AS SELECT id FROM _pebble_replica_read WHERE name='members';
+             CREATE VIEW edges AS SELECT id,
+                 CAST(json_extract(data,'$.owner') AS TEXT) AS owner,
+                 CAST(json_extract(data,'$.member') AS TEXT) AS member
+               FROM _pebble_replica_read WHERE name='edges';
+             CREATE INDEX edge_membership ON _pebble_replica_read(name,
+                 CAST(json_extract(data,'$.owner') AS TEXT),CAST(json_extract(data,'$.member') AS TEXT),id);
+             WITH RECURSIVE members(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM members WHERE n<10000)
+             INSERT INTO _pebble_replica_visible SELECT 'members',printf('u%05d',n),'{}' FROM members;
+             INSERT INTO _pebble_replica_visible
+             SELECT 'edges',id,json_object('owner','g','member',id)
+             FROM _pebble_replica_visible WHERE name='members';",
+        )?;
+
+        let plan: Query = serde_json::from_value(serde_json::json!({
+            "table": "members",
+            "action": "select",
+            "columns": "id",
+            "membership": {
+                "owner_table": "groups", "owner_id": "g",
+                "route": {"table":"edges","owner_field":"owner","target_field":"member"}
+            },
+            "relations": [
+                {"name":"owner","source":"edges","field":"owner","target":"groups","array":false},
+                {"name":"member","source":"edges","field":"member","target":"members","array":false}
+            ],
+            "filters":[{"op":"gt","field":"id","value":"u09900"}],
+            "limit": 50
+        }))
+        .unwrap();
+        let statement = plan.read()?;
+        let parameters = ["g", "g", "u09900"];
+        let mut explain = tx.prepare(&format!("EXPLAIN QUERY PLAN {}", statement.sql))?;
+        let steps = explain
+            .query_map(parameters, |row| row.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert!(steps.iter().any(|step| step.contains("edge_membership")));
+        assert!(steps
+            .iter()
+            .all(|step| !step.contains("TEMP B-TREE") && !step.contains("SCAN")));
+        let mut page = tx.prepare(&statement.sql)?;
+        let mut first = || page.query_row(parameters, |row| row.get::<_, String>(0));
+        assert_eq!(first()?, "u09901");
+
+        tx.execute_batch(
+            "INSERT INTO _pebble_replica_local VALUES ('edges','u09901',NULL);
+             INSERT INTO _pebble_replica_local VALUES ('edges','u09902','{\"owner\":\"other\",\"member\":\"u09902\"}');",
+        )?;
+        assert_eq!(first()?, "u09903");
+
+        tx.execute_batch(
+            "DELETE FROM _pebble_replica_local WHERE name='edges' AND id='u09901';
+             DELETE FROM _pebble_replica_visible WHERE name='members' AND id='u09901';",
+        )?;
+        assert_eq!(first()?, "u09903");
+        tx.execute("DELETE FROM _pebble_replica_local", [])?;
+        assert_eq!(first()?, "u09902");
+        tx.execute(
+            "DELETE FROM _pebble_replica_visible WHERE name='groups'",
+            [],
+        )?;
+        assert!(matches!(first(), Err(rusqlite::Error::QueryReturnedNoRows)));
+        Ok(())
+    }
 }

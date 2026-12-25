@@ -129,8 +129,32 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
             assert api('/api/sync/v1/status', environment='production')['mode'] == 'production'
             notes = api('/api/collections/notes', token=admin)
             api('/api/collections/'+notes['id'], {'fields': notes['fields'] + [
-                {'name': 'related', 'type': 'relation', 'collectionId': notes['id'], 'maxSelect': 2}
+                {'name': 'parent', 'type': 'relation', 'collectionId': notes['id'], 'maxSelect': 1},
+                {'name': 'linkedCount', 'type': 'number', 'onlyInt': True, 'relationCount': True}
             ]}, admin, method='PATCH')
+            links = api('/api/collections', {
+                'name': 'note_links', 'type': 'base',
+                'fields': [
+                    {'name': 'owner', 'type': 'relation', 'collectionId': notes['id'],
+                     'required': True, 'maxSelect': 1, 'cascadeDelete': True},
+                    {'name': 'target', 'type': 'relation', 'collectionId': notes['id'],
+                     'required': True, 'maxSelect': 1, 'cascadeDelete': True},
+                ],
+                'indexes': [
+                    'CREATE UNIQUE INDEX idx_note_links_pair ON note_links (owner, target)',
+                    'CREATE INDEX idx_note_links_target ON note_links (target, owner)',
+                ],
+                'listRule': owned, 'viewRule': owned,
+                'createRule': signed_in + ' && owner._created_by = @request.auth.id && target._created_by = @request.auth.id',
+                'deleteRule': owned,
+            }, admin)
+            notes = api('/api/collections/notes', token=admin)
+            counter_id = next(field['id'] for field in notes['fields'] if field['name'] == 'linkedCount')
+            target_id = next(field['id'] for field in links['fields'] if field['name'] == 'target')
+            for field in links['fields']:
+                if field['name'] == 'owner':
+                    field.update(backlinkName='related', backlinkThrough=target_id, backlinkCount=counter_id)
+            api('/api/collections/'+links['id'], {'fields': links['fields']}, admin, method='PATCH')
             rules_path = '/api/sync-rules/v1/collections/' + notes['id']
             assert api(rules_path, token=admin)['enabled'] is False
             rule = {'enabled': True, 'query': 'SELECT * FROM notes WHERE _created_by = auth.user_id()',
@@ -151,6 +175,21 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
                 time.sleep(.1)
             else:
                 raise RuntimeError('collection sync rule did not become active')
+            link_rules_path = '/api/sync-rules/v1/collections/' + links['id']
+            api(link_rules_path, {
+                'enabled': True,
+                'query': "SELECT id, owner, target FROM note_links WHERE _created_by = auth.user_id() AND owner = subscription.parameter('owner')",
+                'auto_subscribe': False, 'priority': 3,
+            }, admin, method='PUT')
+            for _ in range(60):
+                rules = api(link_rules_path, token=admin)
+                if rules['active'] and not rules['pending']:
+                    break
+                assert not rules.get('error'), rules
+                time.sleep(.1)
+            else:
+                raise RuntimeError('link sync rule did not become active')
+
             def register(target):
                 received = len(captured_mail)
                 challenge = api('/api/auth/v1/otp/send', {'channel':'email','target':target,'purpose':'register','locale':'zh-CN'})
@@ -174,7 +213,8 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
             projected = next(table for table in schema['tables'] if table['name'] == 'notes')
             columns = {field['name']: field for field in projected['columns']}
             assert columns['labels']['logical_type'] == 'enum_text_array'
-            assert columns['related']['logical_type'] == 'relation_array'
+            assert columns['parent']['logical_type'] == 'relation'
+            assert not columns['linkedCount']['writable']
             assert columns['tags']['type'] == 'json'
             assert '_created_by' not in columns  # Hidden system fields stay out of exported models.
             assert columns['cover']['logical_type'] == 'file' and columns['cover']['writable']
@@ -189,6 +229,8 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
                                                   '--language', language], text=True)
                 assert export['source'] == source
                 assert 'class Note' in source if language == 'swift' else 'struct Note' in source
+                if language == 'swift':
+                    assert 'var related: ToMany<Note>' in source and r'count: \Note.linkedCount' in source
                 (pathlib.Path(data) / export['filename']).write_text(source)
             test_env = dict(os.environ, SYNC_E2E_URL=base, SYNC_E2E_PASSWORD=user_password, SYNC_E2E_CREDENTIALS=json.dumps(auth), SYNC_E2E_EVENTS_CREDENTIALS=json.dumps(events_auth), SYNC_E2E_PRINCIPAL=auth['record']['collectionId']+':'+auth['record']['id'], SYNC_E2E_ADMIN=admin, CLANG_MODULE_CACHE_PATH='/private/tmp/sync-clang-cache')
             if args.ios_simulator:

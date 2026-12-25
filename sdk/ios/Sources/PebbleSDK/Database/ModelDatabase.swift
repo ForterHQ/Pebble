@@ -49,6 +49,17 @@ extension Database {
                     throw ModelError.modelNotRegistered(target.tableName)
                 }
             }
+            columns = []
+            for collection in schema.collections {
+                guard columns.insert(collection.name).inserted else {
+                    throw ModelError.schemaMismatch("\(schema.table).\(collection.name)")
+                }
+                for type in [collection.link, collection.target] where !models.contains(where: { $0 == type }) {
+                    throw ModelError.modelNotRegistered(type.tableName)
+                }
+                _ = try collection.route(owner: schema)
+                _ = try collection.summaryColumn(owner: schema)
+            }
         }
     }
     func validate(_ type: any PebbleEntity.Type, scope expected: RowScope) throws {
@@ -63,9 +74,11 @@ extension Database {
         for entry in cache.values {
             guard let record = entry.model?._record else { continue }
             record.state = .invalidated
-            for cell in record.cells.values { cell.links = nil }
+            for cell in record.cells.values { cell.link = nil }
         }
         cache.removeAll()
+        preloaded.removeAll()
+        preloadedOrder.removeAll()
         for task in subscriptions.values { task.cancel() }
         subscriptions.removeAll()
         pendingTables.removeAll()
@@ -81,6 +94,11 @@ extension Database {
         guard case .text(let id) = row["id"] else { throw ModelError.schemaMismatch(type.tableName + ".id") }
         let record = ModelRecord(id: id, database: self, schema: type.modelSchema, scope: scope)
         try record.read(row)
+        for collection in type.modelSchema.collections {
+            if case .integer(let count) = row["_pebble_relation_count_\(collection.name)"] {
+                record.relationCounts[collection.name] = count
+            }
+        }
         return record
     }
 
@@ -129,30 +147,19 @@ extension Database {
         let ids = cache.compactMap { key, entry in key.table == table && entry.model != nil ? key.id : nil }.sorted()
         guard !ids.isEmpty, let type = models[table] else { return }
         let expected = scope
-        let stream = from(table).filter(RowFilter(op: "ids", field: "id", value: .array(ids.map(Value.string)))).watch()
+        let columns = (["id"] + type.modelSchema.fields.map(\.name)).joined(separator: ",")
+        let stream = from(table).select(columns).filter(RowFilter(op: "ids", field: "id", value: .array(ids.map(Value.string)))).watch()
         subscriptions[table] = Task { [weak self] in
             do {
                 for try await rows in stream {
                     guard let self, !Task.isCancelled, self.scope == expected else { return }
                     var missing = Set(ids)
-                    var reloads: [String: [ModelRecord]] = [:]
                     for row in rows {
                         let record = try self.readRecord(type, row: row, scope: expected)
                         missing.remove(record.id)
                         let key = ObjectKey(table: table, id: record.id)
                         guard let model = self.cache[key]?.model else { continue }
-                        let reload = model._record.schema.fields.filter {
-                            $0.target != nil && model._record.cells[$0.name]?.links != nil
-                                && model._record.ids($0.name) != record.ids($0.name)
-                        }
                         model._record.apply(record)
-                        for field in reload {
-                            reloads[field.name, default: []].append(model._record)
-                        }
-                    }
-                    for (name, owners) in reloads {
-                        guard !Task.isCancelled, let field = type.modelSchema.field(name) else { return }
-                        try await self.load(owners, field: field)
                     }
                     guard !Task.isCancelled, self.scope == expected else { return }
                     for id in missing {
@@ -225,26 +232,18 @@ extension Database {
         try validate(M.self, scope: model._record.scope)
         if try await get(M.self, id: model.id) == nil { model._record.state = .unavailable }
     }
-    /// 批量加载单关联或多关联，不改变原始 ID。
-    public func load<M: PebbleEntity, V>(_ model: M, _ path: KeyPath<M, V>) async throws {
-        guard model._record.database === self else { throw PebbleError.accountMismatch }
-        try model._record.check()
-        guard let field = M.modelSchema.column(path), field.target != nil else {
-            throw ModelError.invalidQuery("未声明关联")
-        }
-        try await load([model._record], field: field)
-    }
-
-    func load(_ owners: [ModelRecord], field: ModelColumn) async throws {
-        guard let target = field.target, let expected = owners.first?.scope else { return }
+    func load(_ owners: [ModelRecord], field: ModelColumn) async throws -> [ModelRecord] {
+        guard let target = field.target, let expected = owners.first?.scope else { return [] }
         try validate(target, scope: expected)
-        let ids = Set(owners.flatMap { $0.ids(field.name) })
-        for owner in owners { owner.cells[field.name]?.loading = true }
-        defer { for owner in owners { owner.cells[field.name]?.loading = false } }
+        let requested = owners.map { ($0, $0.ids(field.name).first) }
+        let ids = Array(Set(requested.compactMap { $0.1 }))
+        let columns = (["id"] + target.modelSchema.fields.map(\.name)).joined(separator: ",")
         var linked: [String: any PebbleEntity] = [:]
-        if !ids.isEmpty {
-            let rows = try await from(target.tableName)
-                .filter(RowFilter(op: "ids", field: "id", value: .array(ids.sorted().map(Value.string))))
+        for start in stride(from: 0, to: ids.count, by: 200) {
+            try Task.checkCancellation()
+            let batch = ids[start..<min(start + 200, ids.count)]
+            let rows = try await from(target.tableName).select(columns)
+                .filter(RowFilter(op: "ids", field: "id", value: .array(batch.map(Value.string))))
                 .execute().value
             try validate(target, scope: expected)
             for row in rows {
@@ -252,31 +251,21 @@ extension Database {
                 linked[record.id] = register(target, record: record)
             }
         }
-        for owner in owners {
-            owner.cells[field.name]?.links = owner.ids(field.name).compactMap { linked[$0] }
+        for (owner, id) in requested where owner.ids(field.name).first == id {
+            let model = id.flatMap { linked[$0] }
+            owner.cells[field.name]?.link = model
+            owner.cells[field.name]?.missingLink = id != nil && model == nil
         }
-    }
-}
-
-@MainActor
-public struct Backlink<M: PebbleEntity> {
-    let record: ModelRecord
-    let field: ModelColumn?
-    /// 查询反向关联对象，允许继续增加条件。
-    public func query() throws -> ModelQuery<M> {
-        try record.check()
-        guard let database = record.database, let field else { throw ModelError.invalidated }
-        var q = database.from(M.self)
-        let id = Value.string(record.id)
-        q.plan.filters.append(field.kind == .relationArray ? .contains(field.name, [id]) : .eq(field.name, id))
-        return q
-    }
-    /// 获取反向关联的可见对象。
-    public func fetch() async throws -> [M] { try await query().fetch() }
-    /// 获取关联数量。
-    public func count() async throws -> Int64 { try await query().count() }
-    /// 为反向关联增加条件。
-    public func filter(_ predicate: (M.Fields) -> ModelPredicate) throws -> ModelQuery<M> {
-        try query().filter(predicate)
+        for (id, model) in linked {
+            let key = ObjectKey(table: target.tableName, id: id)
+            if preloaded[key] == nil { preloadedOrder.append(key) }
+            preloaded[key] = model
+        }
+        if preloadedOrder.count > 256 {
+            let count = preloadedOrder.count - 256
+            for key in preloadedOrder.prefix(count) { preloaded.removeValue(forKey: key) }
+            preloadedOrder.removeFirst(count)
+        }
+        return linked.values.map(\._record)
     }
 }

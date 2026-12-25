@@ -554,12 +554,10 @@ pub fn run_statements(
                 Authorization::Deny
             }
             Read { table_name, .. }
-                if matches!(
-                    table_name,
-                    "_pebble_replica_visible" | "_pebble_replica_local"
-                ) && context
-                    .accessor
-                    .is_some_and(|view| view.starts_with("_pebble_projection_")) =>
+                if matches!(table_name, "_pebble_replica_read")
+                    && context
+                        .accessor
+                        .is_some_and(|view| view.starts_with("_pebble_projection_")) =>
             {
                 if track {
                     authorizer
@@ -576,7 +574,7 @@ pub fn run_statements(
                 Authorization::Allow
             }
             Read { table_name, .. }
-                if !read_only && capture_access(context.accessor, table_name) =>
+                if !read_only && replica_trigger_access(context.accessor, table_name, false) =>
             {
                 Authorization::Allow
             }
@@ -584,7 +582,7 @@ pub fn run_statements(
             Insert { table_name } | Update { table_name, .. } | Delete { table_name } => {
                 if read_only {
                     Authorization::Deny
-                } else if capture_access(context.accessor, table_name) {
+                } else if replica_trigger_access(context.accessor, table_name, true) {
                     Authorization::Allow
                 } else {
                     track_table(&authorizer, table_name, true)
@@ -687,12 +685,26 @@ fn internal_action(action: AuthAction<'_>) -> bool {
     }
 }
 
-fn capture_access(accessor: Option<&str>, table: &str) -> bool {
-    accessor.is_some_and(|name| name.starts_with("_pebble_capture_"))
-        && matches!(
-            table,
-            "_pebble_replica_visible" | "_pebble_replica_local" | "_pebble_replica_capture"
+fn replica_trigger_access(accessor: Option<&str>, table: &str, write: bool) -> bool {
+    if accessor.is_some_and(|name| name.starts_with("_pebble_capture_")) {
+        return matches!(table, "_pebble_replica_local" | "_pebble_replica_capture")
+            || (!write && table == "_pebble_replica_read");
+    }
+    if matches!(
+        accessor,
+        Some(
+            "_pebble_read_visible_INSERT"
+                | "_pebble_read_visible_UPDATE"
+                | "_pebble_read_visible_DELETE"
+                | "_pebble_read_local_INSERT"
+                | "_pebble_read_local_UPDATE"
+                | "_pebble_read_local_DELETE"
         )
+    ) {
+        return table == "_pebble_replica_read"
+            || (!write && matches!(table, "_pebble_replica_visible" | "_pebble_replica_local"));
+    }
+    false
 }
 
 fn track_table(access: &Mutex<Access>, table: &str, track: bool) -> Authorization {

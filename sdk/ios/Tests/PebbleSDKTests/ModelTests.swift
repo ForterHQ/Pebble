@@ -1,12 +1,19 @@
 import Foundation
-import PebbleSDK
+@testable import PebbleSDK
 import SwiftUI
 import XCTest
 
 @PebbleModel("projects")
 final class TestProject {
     @Index var name: String
-    @Backlink(\TestTodo.project) var tasks: Backlink<TestTodo>
+    @Backlink(\TestTodo.project) var tasks: ToMany<TestTodo>
+    @Through(\TestMembership.project, target: \TestMembership.member) var members: ToMany<TestTodo>
+}
+
+@PebbleModel("memberships")
+final class TestMembership {
+    @Field(required: true, deleteRule: .cascade) @Relation var project: ToOne<TestProject>
+    @Field(required: true, deleteRule: .cascade) @Relation var member: ToOne<TestTodo>
 }
 
 enum TestLevel: Int64, Codable, Sendable { case low, high }
@@ -20,8 +27,7 @@ final class TestTodo {
     var image: Data?
     @Field(kind: .enumInt) var priority: TestLevel?
     @JSON var tags: [String] = []
-    @Relation var project: TestProject?
-    @Relation var owners: [TestProject]
+    @Relation var project: ToOne<TestProject>
     @Transient var selected = false
 }
 
@@ -33,13 +39,66 @@ final class ModelTests: XCTestCase {
 }
 
 extension ModelTests {
+    func testLargeRelationDoesNotLoadTargetModelsForCountOrIDs() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let client = try await testClient(
+            endpoint: URL(string: "https://models.example.test")!, directory: root,
+            local: .init(deviceModels: [TestTodo.self, TestProject.self, TestMembership.self]))
+        let db = client.localStore.device
+        let group = try await db.save(TestProject.new(in: db, name: "成员"))
+        let empty = try await db.save(TestProject.new(in: db, name: "空集合"))
+        _ = try await db.writeTransaction([
+            .sql("""
+                WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<10000)
+                INSERT INTO todos(id,title,done,rank,tags) SELECT printf('u%014d',n),'User',0,0,'[]' FROM seq
+                """),
+            .sql("INSERT INTO memberships(id,project,member) SELECT id,?,id FROM todos", parameters: [.text(value: group.id)]),
+            .sql("INSERT INTO memberships(id,project,member) VALUES ('duplicate',?,'u00000000000001')",
+                 parameters: [.text(value: group.id)])
+        ])
+        let listing = try await db.from(TestProject.self).withCount(\.members).fetch()
+        XCTAssertEqual(listing.first { $0.id == group.id }?.members.cachedCount?.value, 10000)
+        XCTAssertEqual(empty.members.cachedCount?.value, 0)
+        var counts = group.members.watchCount().makeAsyncIterator()
+        let initial = try await counts.next()
+        XCTAssertEqual(initial?.value, 10000)
+        let ids = try await group.members.ids(size: 50)
+        XCTAssertEqual(ids.items.count, 50)
+        XCTAssertTrue(ids.hasMore)
+        XCTAssertFalse(db.cache.keys.contains { $0.table == TestTodo.tableName })
+        let next = try await group.members.page(size: 50, after: ids.nextCursor)
+        XCTAssertEqual(next.items.count, 50)
+        XCTAssertTrue(Set(next.items.map(\.id)).isDisjoint(with: ids.items))
+        do {
+            _ = try await empty.members.ids(size: 50, after: ids.nextCursor)
+            XCTFail("分页游标跨过了关联边界")
+        } catch ModelError.invalidQuery {}
+        do {
+            _ = try await group.members.query().fetch()
+            XCTFail("允许无上限加载关联")
+        } catch ModelError.invalidQuery {}
+        let linksQuery = try group.members.links(through: TestMembership.self)
+        let linkPage = try await linksQuery.page(size: 50)
+        XCTAssertEqual(linkPage.items.count, 50)
+        XCTAssertTrue(linkPage.hasMore)
+        do {
+            _ = try await linksQuery.fetch()
+            XCTFail("允许无上限加载中间记录")
+        } catch ModelError.invalidQuery {}
+        _ = try await db.executeSQL("DELETE FROM memberships WHERE member='u00000000000001'")
+        let updated = try await counts.next()
+        XCTAssertEqual(updated?.value, 9999)
+        await client.close()
+    }
+
     func testModelOperations() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let client = try await testClient(
             endpoint: URL(string: "https://models.example.test")!,
             directory: root,
-            local: .init(deviceModels: [TestTodo.self, TestProject.self])
+            local: .init(deviceModels: [TestTodo.self, TestProject.self, TestMembership.self])
         )
         defer { Task { await client.close() } }
         let db = client.localStore.device
@@ -54,7 +113,7 @@ extension ModelTests {
         }
         XCTAssertEqual(receipt.changedCount, 2)
         let todo = try await db.from(TestTodo.self).include(\.project).single()
-        XCTAssertEqual(todo.project?.name, "Pebble")
+        XCTAssertEqual(todo.project.loaded?.name, "Pebble")
         let existing = try await db.get(TestTodo.self, id: todo.id)
         XCTAssertTrue(existing === todo)
         XCTAssertEqual(todo.image, Data([0, 255, 1]))
@@ -63,7 +122,7 @@ extension ModelTests {
         XCTAssertEqual(binaries, 1)
         XCTAssertEqual(todo.tags, ["tag"])
         XCTAssertEqual(todo.due?.timeIntervalSince1970, 100)
-        let reverse = try await todo.project!.tasks.count()
+        let reverse = try await todo.project.require().tasks.localCount()
         XCTAssertEqual(reverse, 1)
         let staged = try todo.edit()
         staged.title = "unsaved"
@@ -106,10 +165,10 @@ extension ModelTests {
         } catch ModelError.conflict {}
         let remaining = try await db.from(TestTodo.self).count()
         XCTAssertEqual(remaining, 7)
-        let project = try XCTUnwrap(todo.project)
+        let project = try await todo.project.require()
         try await db.delete(project)
         let unlinked = try await db.get(TestTodo.self, id: todo.id)
-        XCTAssertNil(unlinked?.projectID)
+        XCTAssertNil(unlinked?.project.id)
         try await db.delete(list)
         try await db.delete(todo)
         XCTAssertTrue(todo.isDeleted)

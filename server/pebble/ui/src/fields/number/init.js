@@ -10,7 +10,15 @@ window.app.fieldTypes.number = {
     settings,
     input,
     view,
+    onrecordsave: ({ field, payload }) => {
+        if (field.relationCount) {
+            delete payload[field.name];
+        }
+    },
     dummyData: (f, forSubmit = false) => {
+        if (f.relationCount) {
+            return forSubmit ? undefined : 0;
+        }
         return 123.456;
     },
 };

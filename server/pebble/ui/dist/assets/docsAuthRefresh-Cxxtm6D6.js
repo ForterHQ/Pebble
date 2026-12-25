@@ -1,4 +1,4 @@
-import{t as e}from"./index-DdxPZX4E.js";import{t as n}from"./expandInfo-BqTfpZW5.js";import{t as r}from"./fieldsInfo-C0057ldE.js";function i(i){let a={collectionId:i.id,collectionName:i.name},o=[{title:200,value:JSON.stringify({token:`...JWT...`,record:Object.assign(a,app.utils.getDummyFieldsData(i))},null,2)},{title:401,value:`
+import{t as e}from"./index-Dqz8jG94.js";import{t as n}from"./expandInfo-BqTfpZW5.js";import{t as r}from"./fieldsInfo-C0057ldE.js";function i(i){let a={collectionId:i.id,collectionName:i.name},o=[{title:200,value:JSON.stringify({token:`...JWT...`,record:Object.assign(a,app.utils.getDummyFieldsData(i))},null,2)},{title:401,value:`
                 {
                   "status": 401,
                   "message": "The request requires valid record authorization token to be set.",

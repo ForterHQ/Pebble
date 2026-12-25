@@ -13,7 +13,7 @@ export function settings(props) {
             t.div(
                 { className: "grid sm" },
                 t.div(
-                    { className: "col-sm-6" },
+                    { className: "col-sm-6", hidden: () => props.field.relationCount },
                     t.div(
                         { className: "field" },
                         t.label({ htmlFor: uniqueId + ".min" }, "最小值"),
@@ -33,7 +33,7 @@ export function settings(props) {
                     ),
                 ),
                 t.div(
-                    { className: "col-sm-6" },
+                    { className: "col-sm-6", hidden: () => props.field.relationCount },
                     t.div(
                         { className: "field" },
                         t.label({ htmlFor: uniqueId + ".max" }, "最大值"),
@@ -74,6 +74,26 @@ export function settings(props) {
                 t.input({
                     className: "sm",
                     type: "checkbox",
+                    id: uniqueId + ".relationCount",
+                    name: () => `fields.${props.fieldIndex}.relationCount`,
+                    checked: () => !!props.field.relationCount,
+                    onchange: (e) => {
+                        props.field.relationCount = e.target.checked;
+                        if (e.target.checked) {
+                            props.field.onlyInt = true;
+                            props.field.required = false;
+                            props.field.min = null;
+                            props.field.max = null;
+                        }
+                    },
+                }),
+                t.label({ htmlFor: uniqueId + ".relationCount" }, "关联计数（只读）"),
+            ),
+            t.div(
+                { className: "field", hidden: () => props.field.relationCount },
+                t.input({
+                    className: "sm",
+                    type: "checkbox",
                     id: uniqueId + ".required",
                     name: () => `fields.${props.fieldIndex}.required`,
                     checked: () => !!props.field.required,
@@ -95,6 +115,7 @@ export function settings(props) {
                     className: "sm",
                     type: "checkbox",
                     id: uniqueId + ".onlyInt",
+                    disabled: () => !!props.field.relationCount,
                     name: () => `fields.${props.fieldIndex}.onlyInt`,
                     checked: () => !!props.field.onlyInt,
                     onchange: (e) => (props.field.onlyInt = e.target.checked),

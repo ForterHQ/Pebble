@@ -11,7 +11,9 @@ export function docsCreate(collection) {
     const excludedTableFields = isAuth ? ["password", "verified", "email", "emailVisibility"] : [];
 
     const tableFields =
-        collection.fields?.filter((f) => !f.hidden && f.type != "autodate" && !excludedTableFields.includes(f.name))
+        collection.fields?.filter((f) =>
+            !f.hidden && !f.relationCount && f.type != "autodate" && !excludedTableFields.includes(f.name)
+        )
         || [];
 
     const baseDummyRecord = {

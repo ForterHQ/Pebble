@@ -1133,6 +1133,9 @@ func (m *Record) dbExport() (map[string]any, error) {
 
 	var fieldName string
 	for _, field := range fields {
+		if number, ok := field.(*NumberField); ok && number.RelationCount {
+			continue
+		}
 		fieldName = field.GetName()
 
 		if f, ok := field.(DriverValuer); ok {

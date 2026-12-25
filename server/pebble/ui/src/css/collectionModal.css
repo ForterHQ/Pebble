@@ -60,44 +60,6 @@
         border-top: 1px solid var(--surfaceAlt3Color);
     }
 
-    .sync-model-export {
-        min-width: 0;
-        border-top: 1px solid var(--surfaceAlt3Color);
-        padding-top: 14px;
-
-        summary {
-            cursor: pointer;
-            font-weight: 600;
-        }
-
-        .flex {
-            align-items: center;
-        }
-
-        select {
-            width: auto;
-            min-width: 110px;
-        }
-
-        > * + *, pre {
-            margin: 10px 0 0;
-        }
-
-        pre {
-            max-height: 300px;
-            overflow: auto;
-            border-radius: var(--lgBorderRadius);
-            padding: 14px;
-            border: 1px solid var(--surfaceAlt3Color);
-            background: var(--surfaceColor);
-            color: inherit;
-            font-size: 13px;
-            line-height: 1.6;
-            white-space: pre;
-            user-select: text;
-        }
-    }
-
     .sync-rules-editor {
         min-height: 104px;
         background: var(--surfaceColor);

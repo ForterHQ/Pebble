@@ -11,22 +11,26 @@ import (
 
 // Only metadata used by client-side fields is exported.
 type modelField struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Type          string   `json:"type"`
-	Required      bool     `json:"required"`
-	Hidden        bool     `json:"hidden,omitempty"`
-	OnlyInt       bool     `json:"onlyInt,omitempty"`
-	Min           any      `json:"min,omitempty"`
-	Max           any      `json:"max,omitempty"`
-	MaxSize       int64    `json:"maxSize,omitempty"`
-	MimeTypes     []string `json:"mimeTypes,omitempty"`
-	MinSelect     int      `json:"minSelect,omitempty"`
-	MaxSelect     int      `json:"maxSelect,omitempty"`
-	CascadeDelete bool     `json:"cascadeDelete,omitempty"`
-	Protected     bool     `json:"protected,omitempty"`
-	Default       any      `json:"default,omitempty"`
-	Options       []struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Type            string   `json:"type"`
+	Required        bool     `json:"required"`
+	Hidden          bool     `json:"hidden,omitempty"`
+	OnlyInt         bool     `json:"onlyInt,omitempty"`
+	Min             any      `json:"min,omitempty"`
+	Max             any      `json:"max,omitempty"`
+	MaxSize         int64    `json:"maxSize,omitempty"`
+	MimeTypes       []string `json:"mimeTypes,omitempty"`
+	MinSelect       int      `json:"minSelect,omitempty"`
+	MaxSelect       int      `json:"maxSelect,omitempty"`
+	CascadeDelete   bool     `json:"cascadeDelete,omitempty"`
+	Protected       bool     `json:"protected,omitempty"`
+	Default         any      `json:"default,omitempty"`
+	BacklinkName    string   `json:"backlinkName,omitempty"`
+	BacklinkThrough string   `json:"backlinkThrough,omitempty"`
+	BacklinkCount   string   `json:"backlinkCount,omitempty"`
+	RelationCount   bool     `json:"relationCount,omitempty"`
+	Options         []struct {
 		Code   any    `json:"code"`
 		Note   string `json:"note"`
 		Symbol string `json:"symbol,omitempty"`
@@ -89,6 +93,102 @@ func GenerateModels(raw []byte, language string) (string, error) {
 	return source, err
 }
 
+func swiftModelProperties(table clientTable, relations map[string]string) (map[string]string, map[string]bool, error) {
+	properties := make(map[string]string)
+	used := make(map[string]bool)
+	for _, column := range table.Columns {
+		if column.LogicalType == "relation_array" {
+			continue
+		}
+		if relations[table.Name+"."+column.Name] == "" && column.LogicalType != "file" && column.LogicalType != "file_array" {
+			continue
+		}
+		key := swiftProperty(column.Name) + "ID"
+		if column.LogicalType == "file_array" {
+			key = strings.TrimSuffix(swiftProperty(column.Name), "s") + "IDs"
+		}
+		if used[key] {
+			return nil, nil, fmt.Errorf("关联主键名称冲突 %s.%s", table.Name, key)
+		}
+		used[key] = true
+	}
+	for _, column := range table.Columns {
+		if !modelIdentifier.MatchString(column.Name) || column.Name == "id" || column.LogicalType == "relation_array" {
+			continue
+		}
+		name := swiftProperty(column.Name)
+		for used[name] {
+			name += "Value"
+		}
+		properties[column.Name], used[name] = name, true
+	}
+	return properties, used, nil
+}
+
+func swiftBacklinks(schema clientSchema, names, relations map[string]string, properties map[string]map[string]string, used map[string]map[string]bool) (map[string][]string, error) {
+	tables := make(map[string]clientTable, len(schema.Tables))
+	for _, table := range schema.Tables {
+		tables[table.Name] = table
+	}
+	backlinks := make(map[string][]string)
+	for _, link := range schema.Relations {
+		if link.Array {
+			continue
+		}
+		source, owner := tables[link.Source], tables[link.Target]
+		sourceProperty := properties[link.Source][link.Field]
+		if sourceProperty == "" {
+			continue
+		}
+		var spec *modelField
+		for _, column := range source.Columns {
+			if column.Name == link.Field {
+				spec = column.Field
+				break
+			}
+		}
+		if spec == nil || spec.BacklinkName == "" {
+			continue
+		}
+		if !modelIdentifier.MatchString(spec.BacklinkName) {
+			return nil, fmt.Errorf("反向关联属性名称无效 %s.%s", owner.Name, spec.BacklinkName)
+		}
+		model := names[source.Name]
+		annotation := "Backlink"
+		parameters := []string{"\\" + model + "." + sourceProperty}
+		if spec.BacklinkThrough != "" {
+			through := ""
+			for _, column := range source.Columns {
+				if column.Field != nil && column.Field.ID == spec.BacklinkThrough {
+					through = column.Name
+					break
+				}
+			}
+			target := relations[source.Name+"."+through]
+			if through == "" || target == "" || properties[source.Name][through] == "" {
+				continue // The through target needs its own authorized projection.
+			}
+			annotation = "Through"
+			parameters = append(parameters, "target: \\"+model+"."+properties[source.Name][through])
+			model = target
+		}
+		for _, column := range owner.Columns {
+			if column.Field != nil && column.Field.ID == spec.BacklinkCount && column.Field.RelationCount &&
+				properties[owner.Name][column.Name] != "" && (column.Writable == nil || !*column.Writable) {
+				parameters = append(parameters, "count: \\"+names[owner.Name]+"."+properties[owner.Name][column.Name])
+			}
+		}
+		property := swiftProperty(spec.BacklinkName)
+		if used[owner.Name][property] {
+			return nil, fmt.Errorf("反向关联名称冲突 %s.%s", owner.Name, property)
+		}
+		used[owner.Name][property] = true
+		backlinks[owner.Name] = append(backlinks[owner.Name], fmt.Sprintf("    @%s(%s) var %s: ToMany<%s>\n",
+			annotation, strings.Join(parameters, ", "), property, model))
+	}
+	return backlinks, nil
+}
+
 func generateModels(schema clientSchema, language string) (string, string, error) {
 	var out strings.Builder
 	var filename string
@@ -117,7 +217,7 @@ func generateModels(schema clientSchema, language string) (string, string, error
 		case strings.HasSuffix(name, "s") && !strings.HasSuffix(name, "ss") && !strings.HasSuffix(name, "us") && !strings.HasSuffix(name, "is") && len(name) > 1:
 			name = strings.TrimSuffix(name, "s")
 		}
-		if strings.Contains(" AppModels String Double Int Int64 Date URL Data Bool Field Model Self Value GeoPoint PebbleFile ModelSchema QueryField RelationField ModelDraft ModelRecord Database PebbleEntity PebbleModel Draft Snapshot Fields Sendable Codable Equatable Decoder Encoder Option Vec Serialize Deserialize ", " "+name+" ") {
+		if strings.Contains(" AppModels String Double Int Int64 Date URL Data Bool Field Model Self Value GeoPoint PebbleFile ModelSchema QueryField RelationField ToOne ToMany ModelDraft ModelRecord Database PebbleEntity PebbleModel Draft Snapshot Fields Sendable Codable Equatable Decoder Encoder Option Vec Serialize Deserialize ", " "+name+" ") {
 			name += "Record"
 		}
 		if used[name] {
@@ -128,7 +228,26 @@ func generateModels(schema clientSchema, language string) (string, string, error
 	}
 	targets := map[string]string{}
 	for _, r := range schema.Relations {
-		targets[r.Source+"."+r.Field] = names[r.Target]
+		if !r.Array {
+			targets[r.Source+"."+r.Field] = names[r.Target]
+		}
+	}
+	properties := map[string]map[string]string{}
+	usedProperties := map[string]map[string]bool{}
+	backlinks := map[string][]string{}
+	if language == "swift" {
+		for _, table := range schema.Tables {
+			fields, used, err := swiftModelProperties(table, targets)
+			if err != nil {
+				return "", "", err
+			}
+			properties[table.Name], usedProperties[table.Name] = fields, used
+		}
+		var err error
+		backlinks, err = swiftBacklinks(schema, names, targets, properties, usedProperties)
+		if err != nil {
+			return "", "", err
+		}
 	}
 	models := []string{}
 	for _, t := range schema.Tables {
@@ -138,30 +257,11 @@ func generateModels(schema clientSchema, language string) (string, string, error
 			continue
 		}
 		var props strings.Builder
-		seen := map[string]bool{}
 		for _, c := range t.Columns {
-			if targets[t.Name+"."+c.Name] == "" && c.LogicalType != "file" && c.LogicalType != "file_array" {
+			prop := properties[t.Name][c.Name]
+			if prop == "" {
 				continue
 			}
-			base := swiftProperty(c.Name)
-			key := base + "ID"
-			if strings.HasSuffix(c.LogicalType, "_array") {
-				key = strings.TrimSuffix(base, "s") + "IDs"
-			}
-			if seen[key] {
-				return "", "", fmt.Errorf("关联主键名称冲突 %s.%s", name, key)
-			}
-			seen[key] = true
-		}
-		for _, c := range t.Columns {
-			if !modelIdentifier.MatchString(c.Name) || c.Name == "id" {
-				continue
-			}
-			prop := swiftProperty(c.Name)
-			for seen[prop] {
-				prop += "Value"
-			}
-			seen[prop] = true
 			typ, kind, initial := "String", "text", ""
 			switch c.Type {
 			case "integer":
@@ -193,17 +293,15 @@ func generateModels(schema clientSchema, language string) (string, string, error
 				typ, kind, initial = "GeoPoint?", "geo", ""
 			case "json":
 				typ, kind, initial = "Value?", "json", ""
-			case "relation", "relation_array":
+			case "relation":
 				target := targets[t.Name+"."+c.Name]
 				if target != "" {
 					marker = "@Relation "
+					typ = "ToOne<" + target + ">"
 				} else {
-					target = "String"
+					typ = "String?"
 				}
-				typ, kind, initial = target+"?", "relation", ""
-				if c.LogicalType == "relation_array" {
-					typ, kind = "["+target+"]", "relationArray"
-				}
+				kind, initial = "relation", ""
 			case "file", "file_array":
 				marker = "@File "
 				typ, kind, initial = "PebbleFile?", "file", ""
@@ -237,7 +335,7 @@ func generateModels(schema clientSchema, language string) (string, string, error
 				if marker != "@ReadOnly " {
 					marker = "@ReadOnly " + marker
 				}
-				if !strings.HasSuffix(typ, "?") && !strings.HasPrefix(typ, "[") {
+				if !strings.HasSuffix(typ, "?") && !strings.HasPrefix(typ, "[") && !strings.HasPrefix(typ, "ToOne<") {
 					typ += "?"
 					initial = ""
 				}
@@ -276,6 +374,9 @@ func generateModels(schema clientSchema, language string) (string, string, error
 				}
 			}
 			fmt.Fprintf(&props, "    /// %s.%s\n    %s@Field(%s)\n    var %s: %s%s\n\n", t.Name, c.Name, marker, strings.Join(args, ", "), prop, typ, initial)
+		}
+		for _, declaration := range backlinks[t.Name] {
+			props.WriteString(declaration)
 		}
 		fmt.Fprintf(&out, "@PebbleModel(%s)\nfinal class %s {\n%s}\n\n", literal(t.Name), name, props.String())
 		models = append(models, name+".self")
@@ -351,7 +452,7 @@ func writeRustModel(out *strings.Builder, t clientTable, name string) {
 	var docs, flags, readonly []string
 	fmt.Fprintf(out, "#[derive(Clone, Debug, Default, Serialize, Deserialize)]\npub struct %s {\n    pub id: String,\n", name)
 	for _, c := range t.Columns {
-		if !modelIdentifier.MatchString(c.Name) || c.Name == "id" {
+		if !modelIdentifier.MatchString(c.Name) || c.Name == "id" || c.LogicalType == "relation_array" {
 			continue
 		}
 		typ := map[string]string{"integer": "i64", "real": "f64", "text": "String", "json": "serde_json::Value"}[c.Type]
@@ -362,7 +463,7 @@ func writeRustModel(out *strings.Builder, t clientTable, name string) {
 		case "enum_int_array":
 			typ = "Vec<i64>"
 			docs = append(docs, literal(c.Name))
-		case "enum_text_array", "relation_array", "file_array":
+		case "enum_text_array", "file_array":
 			typ = "Vec<String>"
 			docs = append(docs, literal(c.Name))
 		case "json", "geo":

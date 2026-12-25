@@ -135,11 +135,27 @@ public final class PebbleClient {
         let synced = options.database?.models ?? []
         let local = options.localStore
         let groups = [synced, local.deviceModels, local.accountModels]
+        func relationIndexes(_ models: [any PebbleEntity.Type]) throws -> [String: [[String]]] {
+            var indexes: [String: [[String]]] = [:]
+            for model in models {
+                for relation in model.modelSchema.collections {
+                    let route = try relation.route(owner: model.modelSchema)
+                    let columns = [route.owner_field] + (route.target_field.map { [$0] } ?? []) + ["id"]
+                    indexes[route.table, default: []].append(columns)
+                }
+            }
+            return indexes
+        }
         for (index, models) in groups.enumerated() {
             try Database.validateSchema(models, synced: index == 0)
         }
+        let syncedIndexes = try relationIndexes(synced)
+        let deviceIndexes = try relationIndexes(local.deviceModels)
+        let accountIndexes = try relationIndexes(local.accountModels)
         let schema = try (options.database?.schema.manifest.isEmpty == false
-            ? options.database!.schema : Schema(tables: synced.map { $0.modelSchema.syncTable })).prepared()
+            ? options.database!.schema : Schema(tables: synced.map {
+                $0.modelSchema.syncTable(adding: syncedIndexes[$0.tableName] ?? [])
+            })).prepared()
         let endpoint = options.url
         let namespace = fileKey(endpoint.absoluteString + "|" + options.environment.rawValue)
         let root = options.storage.directory.appending(path: "Pebble", directoryHint: .isDirectory)
@@ -158,8 +174,8 @@ public final class PebbleClient {
         let auth = AuthClient(native: native, account: account, authorization: options.authorization,
                               notificationLanguage: options.notificationLanguage)
         let storage = RowStorage(auth: auth,
-            deviceSchema: local.deviceModels.isEmpty ? local.deviceSchema : .init(tables: local.deviceModels.map { $0.modelSchema.localTable }),
-            accountSchema: local.accountModels.isEmpty ? local.accountSchema : .init(tables: local.accountModels.map { $0.modelSchema.localTable }))
+            deviceSchema: local.deviceModels.isEmpty ? local.deviceSchema : .init(tables: local.deviceModels.map { $0.modelSchema.localTable(adding: deviceIndexes[$0.tableName] ?? []) }),
+            accountSchema: local.accountModels.isEmpty ? local.accountSchema : .init(tables: local.accountModels.map { $0.modelSchema.localTable(adding: accountIndexes[$0.tableName] ?? []) }))
         let client = PebbleClient(endpoint: endpoint, native: native, auth: auth, account: account, storage: storage)
         do {
             for (db, models) in zip([client.database, client.localStore.device, client.localStore.account], groups) {

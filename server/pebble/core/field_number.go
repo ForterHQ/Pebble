@@ -76,6 +76,9 @@ type NumberField struct {
 	// OnlyInt will require the field value to be integer.
 	OnlyInt bool `form:"onlyInt" json:"onlyInt"`
 
+	// RelationCount protects a numeric summary maintained by relation triggers.
+	RelationCount bool `form:"relationCount" json:"relationCount,omitempty"`
+
 	// Required will require the field value to be non-zero.
 	Required bool `form:"required" json:"required"`
 }
@@ -127,6 +130,9 @@ func (f *NumberField) SetHidden(hidden bool) {
 
 // ColumnType implements [Field.ColumnType] interface method.
 func (f *NumberField) ColumnType(app App) string {
+	if f.RelationCount {
+		return "INTEGER DEFAULT 0 NOT NULL"
+	}
 	return "NUMERIC DEFAULT 0 NOT NULL"
 }
 
@@ -142,6 +148,16 @@ func (f *NumberField) ValidateValue(ctx context.Context, app App, record *Record
 		return validators.ErrUnsupportedValueType
 	}
 
+	if f.RelationCount {
+		expected := 0.0
+		if !record.IsNew() {
+			expected = record.Original().GetFloat(f.Name)
+		}
+		if val != expected {
+			return validation.NewError("validation_read_only", "关联计数由数据库维护")
+		}
+		return nil
+	}
 	if math.IsInf(val, 0) || math.IsNaN(val) {
 		return validation.NewError("validation_not_a_number", "The submitted number is not properly formatted")
 	}
@@ -172,6 +188,9 @@ func (f *NumberField) ValidateValue(ctx context.Context, app App, record *Record
 
 // ValidateSettings implements [Field.ValidateSettings] interface method.
 func (f *NumberField) ValidateSettings(ctx context.Context, app App, collection *Collection) error {
+	if f.RelationCount && (!f.OnlyInt || f.Required || f.Min != nil || f.Max != nil) {
+		return validation.Errors{"relationCount": validation.NewError("validation_relation_count", "关联计数必须是允许零值的整数")}
+	}
 	maxRules := []validation.Rule{
 		validation.By(f.checkOnlyInt),
 	}

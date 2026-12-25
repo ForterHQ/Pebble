@@ -1,4 +1,4 @@
-import{t as e}from"./index-DdxPZX4E.js";import{t as n}from"./fieldsInfo-C0057ldE.js";function r(r){let i=store({isLoading:!1,authMethods:[],get responses(){return[{title:200,value:i.isLoading?`...`:JSON.stringify(i.authMethods,null,2)},{title:404,value:`
+import{t as e}from"./index-Dqz8jG94.js";import{t as n}from"./fieldsInfo-C0057ldE.js";function r(r){let i=store({isLoading:!1,authMethods:[],get responses(){return[{title:200,value:i.isLoading?`...`:JSON.stringify(i.authMethods,null,2)},{title:404,value:`
                         {
                           "status": 404,
                           "message": "Missing collection context.",

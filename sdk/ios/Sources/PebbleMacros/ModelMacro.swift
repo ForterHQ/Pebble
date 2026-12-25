@@ -53,10 +53,22 @@ private struct Column {
     var optional: Bool { type.hasSuffix("?") }
     var scalar: String { optional ? String(type.dropLast()) : type }
     var many: Bool { scalar.hasPrefix("[") && scalar.hasSuffix("]") }
-    var item: String { many ? String(scalar.dropFirst().dropLast()) : scalar }
+    var item: String {
+        if relation && scalar.hasPrefix("ToOne<") { return String(scalar.dropFirst(6).dropLast()) }
+        return many ? String(scalar.dropFirst().dropLast()) : scalar
+    }
     var relation: Bool { attributes["Relation"] != nil }
     var file: Bool { attributes["File"] != nil }
     var back: String? { attributes["Backlink"]?.argument() }
+    var through: String? { attributes["Through"]?.argument() }
+    var isCollection: Bool { back != nil || through != nil }
+    var countField: String { (attributes["Backlink"] ?? attributes["Through"])?.argument("count") ?? "nil" }
+    func route(_ model: String) -> String {
+        let path = "\\\(model).\(name)"
+        if let back { return ".inverse(\(path), name: \(key), via: \(back), count: \(countField))" }
+        let target = attributes["Through"]?.argument("target") ?? "nil"
+        return ".through(\(path), name: \(key), via: \(through!), target: \(target), count: \(countField))"
+    }
     var readOnly: Bool {
         attributes["UpdatedAt"] != nil || attributes["CreatedAt"] != nil || attributes["ReadOnly"] != nil
     }
@@ -69,7 +81,7 @@ private struct Column {
         return "\"\(name.replacingOccurrences(of:"\u{60}",with:""))\""
     }
     var kind: String {
-        if relation { return many ? "relationArray" : "relation" }
+        if relation { return "relation" }
         if file { return many ? "fileArray" : "file" }
         if attributes["JSON"] != nil { return "json" }
         if let kind = attributes["Field"]?.argument("kind") { return String(kind.dropFirst()) }
@@ -104,8 +116,8 @@ private struct Column {
         return ".column(\(params), optional: \(optional)\(options))"
     }
     var read: String {
-        if let back { return "_record.backlink(\(back))" }
-        if relation { return "_record.\(many ? "many" : "one")(\(key), as: \(item).self)" }
+        if isCollection { return "_record.collection(Self.self, name: \(key))" }
+        if relation { return "_record.reference(\(key), as: \(item).self)" }
         return "_record.value(\(key), as: \(type).self)"
     }
     var ids: String { (many && name.hasSuffix("s") ? String(name.dropLast()) : name) + (many ? "IDs" : "ID") }
@@ -160,13 +172,21 @@ struct ModelMacro: MemberMacro, MemberAttributeMacro, ExtensionMacro {
             else {
                 throw MacroExpansionErrorMessage("每个持久化属性须单独声明为 var 并指定类型，临时属性请使用 @Transient")
             }
-            if (column.file || column.relation) && column.many == column.optional {
+            if column.relation && (!column.type.hasPrefix("ToOne<") || !column.type.hasSuffix(">") || column.initial != nil) {
+                throw MacroExpansionErrorMessage("\(column.name) 请声明为 ToOne<T>，多关联请用 @Backlink 或 @Through")
+            }
+            if column.isCollection && (!column.type.hasPrefix("ToMany<") || !column.type.hasSuffix(">") || column.initial != nil) {
+                throw MacroExpansionErrorMessage("\(column.name) 请声明为 ToMany<T>")
+            }
+            if column.file && column.many == column.optional {
                 throw MacroExpansionErrorMessage("\(column.name) 请使用可选单值或非可选数组声明")
             }
             if column.name == "id" { throw MacroExpansionErrorMessage("id 已由 @PebbleModel 自动生成") }
         }
         let model = cls.name.text
-        let columns = cls.memberBlock.members.compactMap { Column($0.decl) }.filter { $0.back == nil }
+        let properties = cls.memberBlock.members.compactMap { Column($0.decl) }
+        let columns = properties.filter { !$0.isCollection }
+        let routes = properties.filter(\.isCollection).map { $0.route(model) }.joined(separator: ",\n")
         let access = cls.modifiers.contains(where: { $0.name.text == "public" }) ? "public " : ""
         var body: [DeclSyntax] = []
         func member(_ source: String) { body.append(DeclSyntax(stringLiteral: source)) }
@@ -177,7 +197,7 @@ struct ModelMacro: MemberMacro, MemberAttributeMacro, ExtensionMacro {
         let descriptors = columns.map { $0.descriptor(model) }.joined(separator: ",\n")
         let indexes = node.argument("indexes") ?? "[]"
         member(
-            "@MainActor \(access)static let modelSchema = ModelSchema(table: \(table), fields: [\(descriptors)], indexes: \(indexes))"
+            "@MainActor \(access)static let modelSchema = ModelSchema(table: \(table), fields: [\(descriptors)], indexes: \(indexes), collections: [\(routes)])"
         )
         var fields = "\(access)let id = QueryField<String>(\"id\")\n"
         var edits = ""
@@ -187,12 +207,11 @@ struct ModelMacro: MemberMacro, MemberAttributeMacro, ExtensionMacro {
         var assign = ""
         for c in columns {
             let type = c.relation ? "RelationField<\(c.item)>" : "QueryField<\(c.scalar)>"
-            let cardinality = c.relation ? ", many: \(c.many)" : ""
-            fields += "\(access)let \(c.name) = \(type)(\(c.key)\(cardinality))\n"
+            fields += "\(access)let \(c.name) = \(type)(\(c.key))\n"
             if c.relation || c.file {
                 let ids = c.many ? "record.ids(\(c.key))" : "record.ids(\(c.key)).first"
                 let idType = c.many ? "[String]" : "String?"
-                member("@MainActor \(access)var \(c.ids): \(idType) { _\(ids) }")
+                if c.file { member("@MainActor \(access)var \(c.ids): \(idType) { _\(ids) }") }
                 snapshot += "\(access)let \(c.ids): \(idType)\n"
                 copy += "self.\(c.ids) = \(ids)\n"
             } else {
@@ -200,16 +219,18 @@ struct ModelMacro: MemberMacro, MemberAttributeMacro, ExtensionMacro {
                 copy += "self.\(c.name) = record.value(\(c.key), as: \(c.type).self)\n"
             }
             if c.readOnly { continue }
-            let method = c.relation ? (c.many ? "setMany" : "setOne") : (c.file ? "setFiles" : "put")
+            let method = c.relation ? "setOne" : (c.file ? "setFiles" : "put")
+            let draftType = c.relation ? "\(c.item)?" : c.type
+            let draftRead = c.relation ? "_record.one(\(c.key), as: \(c.item).self)" : c.read
             edits += """
-                \(access)var \(c.name): \(c.type) {
-                    get { \(c.read) }
+                \(access)var \(c.name): \(draftType) {
+                    get { \(draftRead) }
                     set { _record.\(method)(\(c.key), newValue) }
                 }
 
                 """
-            let defaultValue = c.fallback.map { " = \($0)" } ?? ""
-            args.append(", \(c.name): \(c.type)\(defaultValue)")
+            let defaultValue = c.relation ? " = nil" : (c.fallback.map { " = \($0)" } ?? "")
+            args.append(", \(c.name): \(draftType)\(defaultValue)")
             assign += "_pebbleDraft.\(c.name) = \(c.name)\n"
         }
         member("\(access)struct Fields: Sendable { \(fields) \(access)init() {} }")

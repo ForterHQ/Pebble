@@ -453,6 +453,9 @@ func applyCRUD(app core.App, info *core.RequestInfo, entry syncproto.Entry) erro
 		if f == nil || name == "id" || name == CreatedByField || f.GetHidden() || f.Type() == "password" || f.Type() == "autodate" {
 			return &MutationError{Code: "INVALID_FIELD", Message: "不允许写入字段：" + name, Fields: []mutationIssue{{Path: "values." + name, Code: "INVALID_FIELD", Message: "不允许写入该字段"}}}
 		}
+		if number, ok := f.(*core.NumberField); ok && number.RelationCount {
+			return rejectedUpload("INVALID_FIELD", "关联计数为只读字段："+name)
+		}
 		decoded, err := decodeUploadField(f, value)
 		if err != nil {
 			return &MutationError{Code: "INVALID_FIELD", Message: fmt.Sprintf("字段 %s：%v", name, err), Fields: []mutationIssue{{Path: "values." + name, Code: "INVALID_VALUE", Message: err.Error()}}}

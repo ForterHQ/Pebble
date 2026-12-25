@@ -6,6 +6,8 @@ public final class Database {
     let storage: RowStorage
     var closed = false
     var models: [String: any PebbleEntity.Type] = [:]
+    var preloaded: [ObjectKey: any PebbleEntity] = [:]
+    var preloadedOrder: [ObjectKey] = []
     var cache: [ObjectKey: WeakEntity] = [:]
     var subscriptions: [String: Task<Void,Never>] = [:]
     var pendingTables = Set<String>()

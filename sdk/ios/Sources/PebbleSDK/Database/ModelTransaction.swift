@@ -128,7 +128,7 @@ extension ModelColumn {
             var request = RowPlan(table: M.tableName)
             request.model = true
             request.blobs = M.modelSchema.fields.filter { $0.kind == .blob }.map(\.name)
-            request.columns = "*"
+            request.columns = M.modelSchema.projection
             request.cardinality = .init(min: 1, max: 1)
             request.action = draft.isNew ? "insert" : "update"
             var values: [String: Value] = [:]
@@ -143,9 +143,6 @@ extension ModelColumn {
                 }
                 if !draft.isNew, let cell = draft.baseline.cells[name] {
                     request.expected[name] = cell.stored ?? cell.raw
-                    if submitted.cells[name]?.mergeRelation == true && scope.storage == .synced {
-                        request.merge_relations.append(name)
-                    }
                 }
                 values[name] = try column.write(raw, local: scope.storage != .synced)
             }
@@ -157,13 +154,6 @@ extension ModelColumn {
             }
             request.values = [values]
             let step = ModelStep(plan: request, key: key, references: references) { record in
-                for field in record.schema.fields where field.target != nil && submitted.cells[field.name]?.links != nil
-                {
-                    guard let target = field.target else { continue }
-                    record.cells[field.name]?.links = record.ids(field.name).compactMap { id in
-                        record.database?.cache[ObjectKey(table: target.tableName, id: id)]?.model
-                    }
-                }
                 draft.committed(record, submitted: submitted)
             }
             steps.append(step)
@@ -211,7 +201,9 @@ extension ModelColumn {
             guard query.cursor == nil else { throw ModelError.invalidQuery("游标只用于读取分页") }
             guard !plan.filters.isEmpty else { throw ModelError.invalidQuery("请先筛选目标记录，删除全部使用 deleteAll()") }
             plan.action = action
-            plan.columns = action == "update" ? "*" : "id"
+            guard plan.membership == nil else { throw ModelError.invalidQuery("请修改关联的中间记录或单关联字段") }
+            plan.relation_counts = []
+            plan.columns = action == "update" ? M.modelSchema.projection : "id"
             if let count {
                 guard count >= 0 else { throw ModelError.invalidQuery("行数不能为负数") }
                 plan.cardinality = .init(min: count, max: count)

@@ -25,6 +25,10 @@ pub struct Query {
     #[serde(default)]
     pub merge_relations: Vec<String>,
     pub aggregate: Option<String>,
+    pub membership: Option<Membership>,
+    pub reference: Option<Reference>,
+    #[serde(default)]
+    pub relation_counts: Vec<RelationCount>,
     #[serde(default)]
     pub expected: Map<String, Json>,
     #[serde(default)]
@@ -34,6 +38,66 @@ pub struct Query {
 
     #[serde(default)]
     pub values: Vec<Map<String, Json>>,
+}
+
+/// An inverse foreign key, optionally traversed through a join collection.
+#[derive(Clone, Deserialize)]
+pub struct RelationRoute {
+    pub table: String,
+    pub owner_field: String,
+    pub target_field: Option<String>,
+}
+
+/// Restricts a target query to the visible relations of one owner.
+#[derive(Clone, Deserialize)]
+pub struct Membership {
+    pub owner_table: String,
+    pub owner_id: String,
+    pub route: RelationRoute,
+}
+
+/// Selects the visible target of an owner's single foreign key.
+#[derive(Clone, Deserialize)]
+pub struct Reference {
+    pub owner_table: String,
+    pub owner_id: String,
+    pub field: String,
+}
+
+/// Projects a count alongside a model without returning any related rows.
+#[derive(Clone, Deserialize)]
+pub struct RelationCount {
+    pub name: String,
+    pub target_table: String,
+    pub route: RelationRoute,
+}
+
+impl RelationRoute {
+    fn columns(
+        &self,
+        owner: &str,
+        target: &str,
+        catalog: &[Relation],
+    ) -> Result<(String, String, Option<String>)> {
+        let link = |field: &str, to: &str| {
+            catalog
+                .iter()
+                .any(|r| r.source == self.table && r.field == field && r.target == to && !r.array)
+        };
+        if !link(&self.owner_field, owner)
+            || self
+                .target_field
+                .as_ref()
+                .map_or(self.table != target, |f| !link(f, target))
+        {
+            return Err(invalid("关联路径必须使用已声明的单关联字段"));
+        }
+        Ok((
+            identifier(&self.table)?,
+            identifier(&self.owner_field)?,
+            self.target_field.as_deref().map(identifier).transpose()?,
+        ))
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -470,7 +534,7 @@ impl Query {
             return Err(invalid("该语句需要在写事务中执行"));
         }
         let table = identifier(&self.table)?;
-        let columns = if let Some(op) = self.aggregate.as_deref() {
+        let mut columns = if let Some(op) = self.aggregate.as_deref() {
             let field = identifier(
                 self.columns
                     .as_deref()
@@ -503,18 +567,104 @@ impl Query {
             .collect::<Result<Vec<_>>>()?
             .join(", ")
         };
+        if self.relation_counts.len() > 16 {
+            return Err(invalid("每个查询最多预取 16 个关联计数"));
+        }
+        if self.count != Some(true) && self.aggregate.is_none() {
+            for count in &self.relation_counts {
+                let target = identifier(&count.target_table)?;
+                identifier(&count.name)?;
+                let name = format!("\"_pebble_relation_count_{}\"", count.name);
+                let (edge, owner, member) =
+                    count
+                        .route
+                        .columns(&self.table, &count.target_table, &self.relations)?;
+                let subquery = match member {
+                    Some(member) => format!(
+                        "SELECT count(DISTINCT edge.{member}) FROM {edge} AS edge
+                         JOIN {target} AS member ON member.id=edge.{member} WHERE edge.{owner}=root.id"
+                    ),
+                    None => format!("SELECT count(*) FROM {edge} AS edge WHERE edge.{owner}=root.id"),
+                };
+                columns.push_str(&format!(", ({subquery}) AS {name}"));
+            }
+        }
         let mut arguments = Vec::new();
-        let filters = where_clause(
+        let mut source = format!("{table} AS root");
+        let mut membership_predicate = None;
+        let mut membership_sort_key = None;
+        if let Some(membership) = &self.membership {
+            let owner_table = identifier(&membership.owner_table)?;
+            let (edge, owner, member) =
+                membership
+                    .route
+                    .columns(&membership.owner_table, &self.table, &self.relations)?;
+            let predicate = if let Some(member) = member {
+                source = format!("{edge} AS edge JOIN {table} AS root ON root.id=edge.{member}");
+                let predicate = format!(
+                    "edge.{owner}=? AND edge.id=(SELECT first_edge.id FROM {edge} AS first_edge
+                        WHERE first_edge.{owner}=edge.{owner} AND first_edge.{member}=edge.{member}
+                        ORDER BY first_edge.id LIMIT 1)"
+                );
+                membership_sort_key = Some(format!("edge.{member}"));
+                predicate
+            } else {
+                format!("root.{owner}=?")
+            };
+            membership_predicate = Some(format!(
+                "{predicate} AND EXISTS(SELECT 1 FROM {owner_table} AS owner WHERE owner.id=?)"
+            ));
+            arguments.extend([
+                Value::Text(membership.owner_id.clone()),
+                Value::Text(membership.owner_id.clone()),
+            ]);
+        }
+        if let Some(reference) = &self.reference {
+            if self.membership.is_some()
+                || !self.relations.iter().any(|relation| {
+                    relation.source == reference.owner_table
+                        && relation.field == reference.field
+                        && relation.target == self.table
+                        && !relation.array
+                })
+            {
+                return Err(invalid("需要已声明的单关联"));
+            }
+            let owner = identifier(&reference.owner_table)?;
+            let field = identifier(&reference.field)?;
+            membership_predicate =
+                Some(format!("root.id=(SELECT {field} FROM {owner} WHERE id=?)"));
+            arguments.push(Value::Text(reference.owner_id.clone()));
+        }
+        let mut filters = where_clause(
             self.filters,
             &mut arguments,
             &self.table,
             &self.relations,
             &self.blobs,
         )?;
+        if let Some(relation_filter) = membership_predicate {
+            if filters.is_empty() {
+                filters = format!(" WHERE {relation_filter}");
+            } else {
+                filters.insert_str(" WHERE ".len(), &format!("{relation_filter} AND "));
+            }
+        }
         if self.count == Some(true) || self.aggregate.as_deref().is_some_and(|op| op != "DISTINCT")
         {
+            let owner_required = if self.count == Some(true) {
+                if let Some(link) = &self.membership {
+                    let owner = identifier(&link.owner_table)?;
+                    arguments.push(Value::Text(link.owner_id.clone()));
+                    format!(" HAVING EXISTS(SELECT 1 FROM {owner} WHERE id=?)")
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            };
             return Ok(SqlStatement {
-                sql: format!("SELECT {columns} FROM {table} AS root{filters}"),
+                sql: format!("SELECT {columns} FROM {source}{filters}{owner_required}"),
                 arguments,
             });
         }
@@ -529,10 +679,20 @@ impl Query {
                 Some(false) => " NULLS LAST",
                 None => "",
             };
-            order.push(format!("root.{name} {direction}{nulls}"));
+            let order_field = if key.field == "id" {
+                membership_sort_key
+                    .clone()
+                    .unwrap_or_else(|| format!("root.{name}"))
+            } else {
+                format!("root.{name}")
+            };
+            order.push(format!("{order_field} {direction}{nulls}"));
         }
         if (self.limit.is_some() || self.offset.is_some()) && !has_id {
-            order.push("root.id ASC".to_owned());
+            order.push(format!(
+                "{} ASC",
+                membership_sort_key.as_deref().unwrap_or("root.id")
+            ));
         }
         let ordering = if order.is_empty() {
             String::new()
@@ -548,7 +708,7 @@ impl Query {
             ),
         };
         Ok(SqlStatement {
-            sql: format!("SELECT {columns} FROM {table} AS root{filters}{ordering}{page}"),
+            sql: format!("SELECT {columns} FROM {source}{filters}{ordering}{page}"),
             arguments,
         })
     }
@@ -563,6 +723,7 @@ impl Query {
         }
         query.columns = Some("id".into());
         query.count = None;
+        query.relation_counts.clear();
         if matches!(self.action.as_str(), "update" | "delete") && self.filters.is_empty() {
             return Err(invalid("更新和删除必须指定筛选条件"));
         }
@@ -573,6 +734,9 @@ impl Query {
         let mut query = self.clone();
         query.action = "select".into();
         query.filters.clear();
+        query.membership = None;
+        query.reference = None;
+        query.relation_counts.clear();
         query.count = None;
         query.order.clear();
         query.limit = None;
@@ -588,6 +752,9 @@ impl Query {
     }
 
     pub fn require_write_shape(&self) -> Result<()> {
+        if self.reference.is_some() || self.membership.is_some() {
+            return Err(invalid("请修改单关联字段或中间模型"));
+        }
         if !matches!(
             self.action.as_str(),
             "insert" | "upsert" | "update" | "delete"

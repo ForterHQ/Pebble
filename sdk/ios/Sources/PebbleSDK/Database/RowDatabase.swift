@@ -100,6 +100,33 @@ struct RowPlan: Encodable, Sendable {
         let nulls_first: Bool?
     }
 
+    struct RelationRoute: Encodable, Sendable {
+        let table: String
+        let owner_field: String
+        let target_field: String?
+    }
+
+    struct Membership: Encodable, Sendable {
+        let owner_table: String
+        let owner_id: String
+        let route: RelationRoute
+    }
+
+    struct RelationCount: Encodable, Sendable {
+        let name: String
+        let target_table: String
+        let route: RelationRoute
+    }
+
+    struct Reference: Encodable, Sendable {
+        let owner_table: String
+        let owner_id: String
+        let field: String
+    }
+
+    var reference: Reference?
+    var membership: Membership?
+    var relation_counts: [RelationCount] = []
     let table: String
     var action = "select"
     var columns: String? = nil

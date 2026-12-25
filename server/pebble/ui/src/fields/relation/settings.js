@@ -26,6 +26,10 @@ export function settings(props) {
                 maxSelect = maxSelect || 1;
                 if (maxSelect <= 1) {
                     props.field.minSelect = 0;
+                } else {
+                    props.field.backlinkName = "";
+                    props.field.backlinkThrough = "";
+                    props.field.backlinkCount = "";
                 }
             },
         ),
@@ -55,6 +59,7 @@ export function settings(props) {
                     value: () => props.field.collectionId,
                     onchange: (opts) => {
                         props.field.collectionId = opts?.[0]?.value || "";
+                        props.field.backlinkCount = "";
                     },
                     after: () => {
                         return [
@@ -161,6 +166,73 @@ export function settings(props) {
                                 props.field.cascadeDelete = !!opts?.[0].value;
                             },
                         }),
+                    ),
+                ),
+                t.div(
+                    { className: "col-sm-12", hidden: () => props.field.maxSelect > 1 },
+                    t.div(
+                        { className: "field" },
+                        t.label({ htmlFor: uniqueId + ".backlinkName" }, "反向关联属性"),
+                        t.input({
+                            id: uniqueId + ".backlinkName",
+                            name: () => `fields.${props.fieldIndex}.backlinkName`,
+                            placeholder: "例如 members",
+                            value: () => props.field.backlinkName || "",
+                            oninput: (e) => {
+                                props.field.backlinkName = e.target.value;
+                                if (!e.target.value) {
+                                    props.field.backlinkThrough = "";
+                                    props.field.backlinkCount = "";
+                                }
+                            },
+                        }),
+                        t.div({ className: "field-help" }, "在目标集合的客户端模型中生成可分页的关联属性。"),
+                    ),
+                ),
+                t.div(
+                    { className: "col-sm-6", hidden: () => !props.field.backlinkName },
+                    t.div(
+                        { className: "field" },
+                        t.label({ htmlFor: uniqueId + ".backlinkThrough" }, "中间集合的目标字段"),
+                        app.components.select({
+                            id: uniqueId + ".backlinkThrough",
+                            name: () => `fields.${props.fieldIndex}.backlinkThrough`,
+                            placeholder: "直接关联当前集合",
+                            options: () =>
+                                (props.collection?.fields || [])
+                                    .filter((field) =>
+                                        field.id && field.id !== props.field.id
+                                        && field.type === "relation" && !(field.maxSelect > 1)
+                                    )
+                                    .map((field) => ({ label: field.name, value: field.id })),
+                            value: () => props.field.backlinkThrough || "",
+                            onchange: (opts) => (props.field.backlinkThrough = opts?.[0]?.value || ""),
+                        }),
+                    ),
+                ),
+                t.div(
+                    { className: "col-sm-6", hidden: () => !props.field.backlinkName },
+                    t.div(
+                        { className: "field" },
+                        t.label({ htmlFor: uniqueId + ".backlinkCount" }, "目标集合的计数字段"),
+                        app.components.select({
+                            id: uniqueId + ".backlinkCount",
+                            name: () => `fields.${props.fieldIndex}.backlinkCount`,
+                            placeholder: "按本地可见记录计数",
+                            options: () => {
+                                const owner = props.collection?.id === props.field.collectionId
+                                    ? props.collection
+                                    : app.store.collections.find((collection) =>
+                                        collection.id === props.field.collectionId
+                                    );
+                                return (owner?.fields || [])
+                                    .filter((field) => field.id && field.type === "number" && field.relationCount)
+                                    .map((field) => ({ label: field.name, value: field.id }));
+                            },
+                            value: () => props.field.backlinkCount || "",
+                            onchange: (opts) => (props.field.backlinkCount = opts?.[0]?.value || ""),
+                        }),
+                        t.div({ className: "field-help" }, "计数随目标集合的读取权限公开。"),
                     ),
                 ),
                 t.div(

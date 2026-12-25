@@ -6,7 +6,7 @@ public enum ModelState: Sendable { case available, deleted, unavailable, invalid
 public enum ModelSyncState: String, Decodable, Sendable {
     case localOnly, pending, uploading, awaitingConfirmation, synced, conflict, rejected, blocked, cancelled
 }
-public enum RelationState: Sendable { case empty, unloaded, loading, loaded, partial, unavailable }
+public enum RelationState: Sendable { case empty, unloaded, loading, loaded, unavailable }
 
 public struct FieldIssue: Sendable, Equatable {
     public let model: String
@@ -69,20 +69,16 @@ extension PebbleEntity {
     }
     /// 返回可跨隔离域传递的不可变值。关联、附件仅保留 ID。
     @MainActor public func snapshot() -> Snapshot { Self._snapshot(_record) }
-    /// 区分未加载的关联、无关联和本地缺少的关联。
-    @MainActor public func relationState<V>(_ path: KeyPath<Self, V>) -> RelationState {
-        guard let field = Self.modelSchema.column(path) else { return .unavailable }
-        return _record.relationState(field.name)
-    }
+
 }
 
 @MainActor @Observable
 final class ModelCell {
     var raw: Value?
     var stored: Value?
-    var mergeRelation = false
     var decoded: Any?
-    var links: [any PebbleEntity]?
+    weak var link: (any PebbleEntity)?
+    var missingLink = false
     var error: String?
     var loading = false
     var originalIDs: [String] = []
@@ -90,9 +86,9 @@ final class ModelCell {
         let cell = ModelCell()
         cell.raw = raw
         cell.stored = stored
-        cell.mergeRelation = mergeRelation
         cell.decoded = decoded
-        cell.links = links
+        cell.link = link
+        cell.missingLink = missingLink
         cell.error = error
         cell.originalIDs = originalIDs
         return cell
@@ -109,6 +105,7 @@ public final class ModelRecord {
     var state = ModelState.available
     var syncState: ModelSyncState
     @ObservationIgnored var cells: [String: ModelCell]
+    var relationCounts: [String: Int64] = [:]
     @ObservationIgnored var editable = false
     @ObservationIgnored var lease: (() -> Void)?
 
@@ -149,26 +146,20 @@ public final class ModelRecord {
         }
     }
 
-    /// 获取已加载的单关联对象。
+    /// 供宏读取草稿里仍存活的关联对象。
     public func one<T: PebbleEntity>(_ name: String, as: T.Type) -> T? {
-        cells[name]?.links?.first as? T
-    }
-    /// 获取已加载的多关联对象。
-    public func many<T: PebbleEntity>(_ name: String, as: T.Type) -> [T] {
-        cells[name]?.links as? [T] ?? []
-    }
-    /// 根据正向字段创建反向查询。
-    public func backlink<T: PebbleEntity, V>(_ path: KeyPath<T, V>) -> Backlink<T> {
-        Backlink(record: self, field: T.modelSchema.column(path))
+        guard valid, let model = cells[name]?.link as? T, model.isValid else { return nil }
+        return model
     }
 
-    func relationState(_ name: String) -> RelationState {
-        if cells[name]?.loading == true { return .loading }
-        let count = ids(name).count
-        guard count > 0 else { return .empty }
-        guard let loaded = cells[name]?.links else { return .unloaded }
-        if loaded.isEmpty { return .unavailable }
-        return loaded.count == count ? .loaded : .partial
+    /// 供宏创建单关联句柄。
+    public func reference<T: PebbleEntity>(_ name: String, as: T.Type) -> ToOne<T> {
+        ToOne(record: self, name: name)
+    }
+
+    /// 供宏创建多关联查询句柄。
+    public func collection<O: PebbleEntity, T: PebbleEntity>(_ owner: O.Type, name: String) -> ToMany<T> {
+        ToMany(record: self, name: name)
     }
 
     /// 供宏编码草稿属性，并保留验证错误。
@@ -183,30 +174,15 @@ public final class ModelRecord {
 
     /// 供宏更新草稿中的单关联。
     public func setOne<T: PebbleEntity>(_ name: String, _ item: T?) {
-        setLinks(name, item.map { [$0] } ?? [], many: false)
-    }
-    /// 供宏更新草稿中的多关联。
-    public func setMany<T: PebbleEntity>(_ name: String, _ items: [T]) {
-        setLinks(name, items, many: true)
-    }
-    func setLinks(_ name: String, _ items: [any PebbleEntity], many: Bool, replace: Bool = false) {
         guard editable, let cell = cells[name] else { return }
-        cell.mergeRelation = false
-        let old = ids(name)
-        let visible = Set((cell.links ?? []).map { $0.id })
-        let invalid = items.contains { $0._record.scope != scope || $0._record.database !== database || !$0.isValid }
-        cell.error = invalid ? "关联对象属于其他数据库或账号" : nil
-        var next = items.map { $0.id }
-        if many && !replace {
-            // 部分加载的数组只替换可见成员，按原始位置保留未下发的关联。
-            for (index, id) in old.enumerated() where !visible.contains(id) && !next.contains(id) {
-                next.insert(id, at: min(index, next.count))
-            }
+        if let item, item._record.scope != scope || item._record.database !== database || !item.isValid {
+            cell.error = "关联对象属于其他数据库或账号"
+            return
         }
-        var seen = Set<String>()
-        next = next.filter { seen.insert($0).inserted }
-        cell.links = items
-        cell.raw = many ? .array(next.map(Value.string)) : next.first.map(Value.string) ?? .null
+        cell.error = nil
+        cell.link = item
+        cell.missingLink = false
+        cell.raw = item.map { .string($0.id) } ?? .null
     }
 
     func apply(_ other: ModelRecord) {
@@ -221,7 +197,11 @@ public final class ModelRecord {
             cell.originalIDs = incoming.originalIDs
             cell.decoded = incoming.decoded
             cell.error = nil
-            cell.links = incoming.links
+            cell.link = incoming.link
+            cell.missingLink = incoming.missingLink
+        }
+        for (name, count) in other.relationCounts where relationCounts[name] != count {
+            relationCounts[name] = count
         }
         if state != .available { state = .available }
     }
@@ -293,54 +273,33 @@ open class ModelDraft<M: PebbleEntity>: Observable {
         self.baseline = record.copy()
         self.isNew = new
     }
-    public convenience init(newIn database: Database) throws {
+    public required convenience init(newIn database: Database) throws {
         try database.validate(M.self, scope: database.scope)
         let record = ModelRecord(
             id: try modelRecordId(), database: database, schema: M.modelSchema, scope: database.scope)
         self.init(record: record, new: true)
     }
 
-    /// 从已保存的模型或新对象草稿建立单关联，支持同一事务内的新建对象。
-    public func link<T: PebbleEntity>(_ path: KeyPath<M, T?>, to draft: ModelDraft<T>) throws {
-        guard let field = M.modelSchema.column(path), field.target == T.self, field.writable else {
-            throw ModelError.invalidQuery("需要可写的关联字段")
+    /// 在同一事务内把单关联指向另一条新建草稿。
+    public func link<T: PebbleEntity>(_ path: KeyPath<M, ToOne<T>>, to draft: ModelDraft<T>) throws {
+        guard draft._record.database === _record.database, draft._record.scope == _record.scope else {
+            throw PebbleError.accountMismatch
         }
-        _record.setOne(field.name, T(_record: draft._record))
+        try setLink(path, id: draft.id)
     }
-    /// 追加多关联。服务端按 ID 合并其他设备同期追加的对象。
-    public func append<T: PebbleEntity>(_ path: KeyPath<M, [T]>, _ item: T) throws {
-        try changeLink(path, item, adding: true)
-    }
-    /// 移除一个关联对象，保留其余成员和原始顺序。
-    public func remove<T: PebbleEntity>(_ path: KeyPath<M, [T]>, _ item: T) throws {
-        try changeLink(path, item, adding: false)
-    }
-    private func changeLink<T: PebbleEntity>(_ path: KeyPath<M, [T]>, _ item: T, adding: Bool) throws {
+
+    /// 设置单关联 ID，传入 nil 清空。保存时校验目标记录。
+    public func setLink<T: PebbleEntity>(_ path: KeyPath<M, ToOne<T>>, id: String?) throws {
         try _record.check()
-        guard let field = M.modelSchema.column(path), field.kind == .relationArray, field.writable,
-            let cell = _record.cells[field.name]
-        else { throw ModelError.invalidQuery("需要可写的多关联字段") }
-        guard item.isValid, item._record.database === _record.database else { throw ModelError.invalidated }
-        var ids = _record.ids(field.name)
-        guard ids.contains(item.id) != adding else { return }
-        let merge = cell.mergeRelation || cell.raw == baseline.cells[field.name]?.raw
-        if adding {
-            ids.append(item.id)
-            cell.links = (cell.links ?? []) + [item]
-        } else {
-            ids.removeAll { $0 == item.id }
-            cell.links?.removeAll { $0.id == item.id }
-        }
-        cell.raw = .array(ids.map(Value.string))
-        cell.mergeRelation = merge
+        guard let field = M.modelSchema.column(path), field.target == T.self, field.writable,
+            let cell = _record.cells[field.name], id?.isEmpty != true
+        else { throw ModelError.invalidQuery("需要可写的单关联和有效 ID") }
+        cell.raw = id.map(Value.string) ?? .null
+        cell.error = nil
+        cell.link = nil
+        cell.missingLink = false
     }
-    /// 用指定记录完整覆盖多关联，包括未加载的 ID。
-    public func replace<T: PebbleEntity>(_ path: KeyPath<M, [T]>, with items: [T]) throws {
-        guard let field = M.modelSchema.column(path), field.target == T.self, field.writable else {
-            throw ModelError.invalidQuery("需要可写的关联字段")
-        }
-        _record.setLinks(field.name, items, many: true, replace: true)
-    }
+
     /// 丢弃未提交的修改。
     public func reset() {
         guard !busy else { return }
@@ -349,8 +308,8 @@ open class ModelDraft<M: PebbleEntity>: Observable {
             target?.decoded = cell.decoded
             target?.raw = cell.raw
             target?.stored = cell.stored
-            target?.mergeRelation = false
-            target?.links = cell.links
+            target?.link = cell.link
+            target?.missingLink = cell.missingLink
             target?.error = cell.error
             target?.originalIDs = cell.originalIDs
         }
@@ -361,10 +320,10 @@ open class ModelDraft<M: PebbleEntity>: Observable {
         for (name, cell) in _record.cells where cell.raw == submitted.cells[name]?.raw {
             cell.raw = record.cells[name]?.raw
             cell.stored = record.cells[name]?.stored
-            cell.mergeRelation = false
             cell.decoded = record.cells[name]?.decoded
             cell.originalIDs = record.cells[name]?.originalIDs ?? []
-            cell.links = record.cells[name]?.links
+            cell.link = record.cells[name]?.link
+            cell.missingLink = record.cells[name]?.missingLink ?? false
         }
         baseline = record.copy()
         isNew = false

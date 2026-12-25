@@ -50,7 +50,9 @@ public struct QuerySort<M: PebbleEntity> {
 public struct QueryInclude<M: PebbleEntity> {
     let apply: @MainActor (ModelQuery<M>) -> ModelQuery<M>
     /// 预加载此关联属性。
-    public static func relation<V>(_ key: KeyPath<M, V>) -> Self { Self { $0.include(key) } }
+    public static func relation<T: PebbleEntity>(_ key: KeyPath<M, ToOne<T>>) -> Self { Self { $0.include(key) } }
+    /// 批量预取多关联计数，与列表使用同一读快照。
+    public static func count<T: PebbleEntity>(_ key: KeyPath<M, ToMany<T>>) -> Self { Self { $0.withCount(key) } }
 }
 
 @MainActor @Observable
