@@ -1,4 +1,4 @@
-import{t as e}from"./index-Dqz8jG94.js";import{t as n}from"./expandInfo-BqTfpZW5.js";import{t as r}from"./fieldsInfo-C0057ldE.js";function i(i){let a=i.viewRule===null,o={collectionId:i.id,collectionName:i.name},s=[{title:200,value:JSON.stringify(Object.assign(o,app.utils.getDummyFieldsData(i)),null,2)}];return a&&s.push({title:403,value:`
+import{t as e}from"./index-C80WEG16.js";import{t as n}from"./expandInfo-BqTfpZW5.js";import{t as r}from"./fieldsInfo-C0057ldE.js";function i(i){let a=i.viewRule===null,o={collectionId:i.id,collectionName:i.name},s=[{title:200,value:JSON.stringify(Object.assign(o,app.utils.getDummyFieldsData(i)),null,2)}];return a&&s.push({title:403,value:`
                 {
                   "status": 403,
                   "message": "Only superusers can access this action.",

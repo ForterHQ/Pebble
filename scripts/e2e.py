@@ -231,6 +231,9 @@ with tempfile.TemporaryDirectory(prefix='pebble-e2e-') as data:
                 assert 'class Note' in source if language == 'swift' else 'struct Note' in source
                 if language == 'swift':
                     assert 'var related: ToMany<Note>' in source and r'count: \Note.linkedCount' in source
+                    assert 'var linkedCount:' in source
+                else:
+                    assert 'pub linkedCount:' in source
                 (pathlib.Path(data) / export['filename']).write_text(source)
             test_env = dict(os.environ, SYNC_E2E_URL=base, SYNC_E2E_PASSWORD=user_password, SYNC_E2E_CREDENTIALS=json.dumps(auth), SYNC_E2E_EVENTS_CREDENTIALS=json.dumps(events_auth), SYNC_E2E_PRINCIPAL=auth['record']['collectionId']+':'+auth['record']['id'], SYNC_E2E_ADMIN=admin, CLANG_MODULE_CACHE_PATH='/private/tmp/sync-clang-cache')
             if args.ios_simulator:

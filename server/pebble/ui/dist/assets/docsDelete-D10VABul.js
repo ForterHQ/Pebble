@@ -1,4 +1,4 @@
-import{t as e}from"./index-Dqz8jG94.js";function n(n){let r=n.deleteRule===null,i=[{title:204,value:`null`},{title:400,value:`
+import{t as e}from"./index-C80WEG16.js";function n(n){let r=n.deleteRule===null,i=[{title:204,value:`null`},{title:400,value:`
                 {
                   "status": 400,
                   "message": "Failed to delete record. Make sure that the record is not part of a required relation reference.",

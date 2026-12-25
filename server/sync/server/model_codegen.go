@@ -39,13 +39,56 @@ type modelField struct {
 
 var modelIdentifier = regexp.MustCompile("^[a-zA-Z][a-zA-Z0-9_]*$")
 
+// clientProperty converts database-style snake_case names to lower camel case.
+// Existing names without underscores are preserved so already valid client names
+// do not change unexpectedly during generation.
+func clientProperty(name string) string {
+	if !strings.ContainsRune(name, '_') {
+		return name
+	}
+	words := strings.FieldsFunc(name, func(r rune) bool { return r == '_' })
+	if len(words) == 0 {
+		return name
+	}
+	result := strings.ToLower(words[0])
+	for _, word := range words[1:] {
+		word = strings.ToLower(word)
+		if word == "" {
+			continue
+		}
+		result += strings.ToUpper(word[:1]) + word[1:]
+	}
+	return result
+}
+
 // 属性名还要用于草稿和构造参数，不能遮蔽宏提供的成员。
 func swiftProperty(name string) string {
 	const reserved = " associatedtype class deinit enum extension fileprivate func import init inout internal let open operator private precedencegroup protocol public rethrows static struct subscript typealias var break case catch continue default defer do else fallthrough for guard if in repeat return throw switch where while as Any false is nil self Self super throws true try actor async await some any new fields state syncState isValid isDeleted tableName modelSchema edit snapshot description hashValue isNew changedFields hasChanges validationErrors reset validate link append remove replace relationState Draft Snapshot Fields "
+	name = clientProperty(name)
 	if strings.Contains(reserved, " "+name+" ") {
 		return name + "Value"
 	}
 	return name
+}
+
+func rustProperty(name string) string {
+	const reserved = " as break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while async await dyn abstract become box do final macro override priv typeof unsized virtual yield try union gen raw "
+	name = clientProperty(name)
+	if strings.Contains(reserved, " "+name+" ") {
+		return name + "Value"
+	}
+	return name
+}
+
+func upperSnake(name string) string {
+	var result strings.Builder
+	for i, r := range name {
+		if i > 0 && unicode.IsUpper(r) {
+			result.WriteByte('_')
+		}
+		result.WriteRune(unicode.ToUpper(r))
+	}
+	return result.String()
 }
 
 func modelName(name string) string {
@@ -450,7 +493,8 @@ func writeSwiftEnum(out *strings.Builder, name, raw string, spec *modelField) {
 func writeRustModel(out *strings.Builder, t clientTable, name string) {
 	var fields strings.Builder
 	var docs, flags, readonly []string
-	fmt.Fprintf(out, "#[derive(Clone, Debug, Default, Serialize, Deserialize)]\npub struct %s {\n    pub id: String,\n", name)
+	used := map[string]bool{"id": true}
+	fmt.Fprintf(out, "#[allow(non_snake_case)]\n#[derive(Clone, Debug, Default, Serialize, Deserialize)]\npub struct %s {\n    pub id: String,\n", name)
 	for _, c := range t.Columns {
 		if !modelIdentifier.MatchString(c.Name) || c.Name == "id" || c.LogicalType == "relation_array" {
 			continue
@@ -475,9 +519,14 @@ func writeRustModel(out *strings.Builder, t clientTable, name string) {
 		if c.Writable == nil || !*c.Writable {
 			readonly = append(readonly, literal(c.Name))
 		}
-		prop := "field_" + c.Name
+		prop := rustProperty(c.Name)
+		for used[prop] {
+			prop += "Value"
+		}
+		used[prop] = true
+		constant := "FIELD_" + upperSnake(prop)
 		fmt.Fprintf(out, "    #[serde(default, rename = %s)]\n    pub %s: Option<%s>,\n", literal(c.Name), prop, typ)
-		fmt.Fprintf(&fields, "    pub const %s: Field<Self, %s> = Field::new(%s);\n", strings.ToUpper(prop), typ, literal(c.Name))
+		fmt.Fprintf(&fields, "    pub const %s: Field<Self, %s> = Field::new(%s);\n", constant, typ, literal(c.Name))
 	}
 	fmt.Fprintf(out, `}
 impl Model for %s {

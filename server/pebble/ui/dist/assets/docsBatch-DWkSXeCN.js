@@ -1,4 +1,4 @@
-import{t as e}from"./index-Dqz8jG94.js";import{exampleRecordBody as n}from"./docsCreate-B23qDLQN.js";function r(r){let i={collectionId:r.id,collectionName:r.name},a=[{title:200,value:JSON.stringify([{status:200,body:Object.assign(i,app.utils.getDummyFieldsData(r))},{status:200,body:Object.assign(i,app.utils.getDummyFieldsData(r))}],null,2)},{title:400,value:`
+import{t as e}from"./index-C80WEG16.js";import{exampleRecordBody as n}from"./docsCreate-DYCZLYM9.js";function r(r){let i={collectionId:r.id,collectionName:r.name},a=[{title:200,value:JSON.stringify([{status:200,body:Object.assign(i,app.utils.getDummyFieldsData(r))},{status:200,body:Object.assign(i,app.utils.getDummyFieldsData(r))}],null,2)},{title:400,value:`
                 {
                   "status": 400,
                   "message": "Batch transaction failed.",
